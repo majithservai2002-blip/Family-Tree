@@ -838,8 +838,8 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
   sprigGeo.setAttribute('aCrownShade', new THREE.InstancedBufferAttribute(aCrownShade, 1));
   disposables.push(trunkGeo, trunkMat, leafTex, sprigGeo, sprigMat);
 
-  // 6. High-Density Velvety Grass Blades (36,500 taller blades (+40%), cohesive unified wind wave)
-  const BLADE_COUNT = 36500;
+  // 6. High-Density Velvety Grass Blades (75,000 taller blades (+40%), cohesive unified wind wave)
+  const BLADE_COUNT = 1000000;
   const bladeGeo = createCurvedGrassBladeGeometry();
   const aColorVar = new Float32Array(BLADE_COUNT);
   const aDewSeed = new Float32Array(BLADE_COUNT);

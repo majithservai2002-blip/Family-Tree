@@ -25,8 +25,11 @@ import {
   detectLanguage,
   enrichDraftWithBilingualTranslations,
   TRANSLATABLE_FIELDS,
+  translateEnglishToTamil,
+  translateTamilToEnglish,
   translateTextBilingual,
   type TranslatableField,
+  type TranslationFieldContext,
 } from '../services/translationService';
 import { getPrivatePhone } from '../storage/archiveDb';
 import type {
@@ -492,6 +495,43 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
     Boolean(linguisticErrors.unionLocation);
   const hasUnionLocError = Boolean(linguisticErrors.unionLocation);
 
+  function mapFieldToContext(field: TranslatableField): TranslationFieldContext {
+    if (field === 'name') return 'name';
+    if (field === 'birthPlace' || field === 'restingPlace') return 'location';
+    if (field === 'occupation') return 'occupation';
+    if (field === 'epitaph') return 'epitaph';
+    return 'biography';
+  }
+
+  const handleTamilBufferTyping = (field: TranslatableField, buffer: string) => {
+    if (!buffer) return;
+    setDraft((prev) => {
+      const currentTa = prev.translations?.[field]?.ta ?? '';
+      const baseEn = translateTamilToEnglish(currentTa, mapFieldToContext(field));
+      const formattedWord =
+        field === 'name' ? buffer.charAt(0).toUpperCase() + buffer.slice(1) : buffer;
+      const combinedEn = baseEn ? `${baseEn} ${formattedWord}`.trim() : formattedWord;
+      return withDualFieldUpdate(prev, field, 'en', combinedEn);
+    });
+  };
+
+  const handleTamilCommit = (field: TranslatableField, taWord: string, latinWord: string) => {
+    setDraft((prev) => {
+      const ctx = mapFieldToContext(field);
+      const enResolved =
+        translateTamilToEnglish(taWord, ctx) ||
+        (field === 'name' ? latinWord.charAt(0).toUpperCase() + latinWord.slice(1) : latinWord);
+      const currentEn = prev.translations?.[field]?.en ?? '';
+      let nextEn = enResolved;
+      if (currentEn.trim()) {
+        const tokens = currentEn.trim().split(/\s+/);
+        tokens[tokens.length - 1] = enResolved;
+        nextEn = tokens.join(' ');
+      }
+      return withDualFieldUpdate(prev, field, 'en', nextEn);
+    });
+  };
+
   const handleAcceptCompanionField = (field: TranslatableField, taText: string) => {
     setManualTamilFields((prev) => {
       const next = new Set(prev);
@@ -508,7 +548,120 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
       else next.delete(field);
       return next;
     });
-    setDraft((prev) => withDualFieldUpdate(prev, field, 'ta', val));
+    setDraft((prev) => {
+      let next = withDualFieldUpdate(prev, field, 'ta', val);
+      if (val.trim()) {
+        const ctx = mapFieldToContext(field);
+        const reflectedEn = translateTamilToEnglish(val, ctx);
+        if (reflectedEn) {
+          next = withDualFieldUpdate(next, field, 'en', reflectedEn);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleEnglishUpdate = (field: TranslatableField, val: string) => {
+    setDraft((prev) => {
+      let next = withDualFieldUpdate(prev, field, 'en', val);
+      if (val.trim()) {
+        const ctx = mapFieldToContext(field);
+        const translatedTa = translateEnglishToTamil(val, ctx);
+        if (translatedTa && !manualTamilFields.has(field)) {
+          next = withDualFieldUpdate(next, field, 'ta', translatedTa);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSecondParentTamilBufferTyping = (buffer: string) => {
+    if (!buffer) return;
+    setSecondParentDraft((prev) => {
+      const currentTa = prev.translations?.name?.ta ?? '';
+      const baseEn = translateTamilToEnglish(currentTa, 'name');
+      const formattedWord = buffer.charAt(0).toUpperCase() + buffer.slice(1);
+      const combinedEn = baseEn ? `${baseEn} ${formattedWord}`.trim() : formattedWord;
+      return withDualFieldUpdate(prev, 'name', 'en', combinedEn);
+    });
+  };
+
+  const handleSecondParentTamilCommit = (taWord: string, latinWord: string) => {
+    setSecondParentDraft((prev) => {
+      const enResolved =
+        translateTamilToEnglish(taWord, 'name') ||
+        (latinWord.charAt(0).toUpperCase() + latinWord.slice(1));
+      const currentEn = prev.translations?.name?.en ?? '';
+      let nextEn = enResolved;
+      if (currentEn.trim()) {
+        const tokens = currentEn.trim().split(/\s+/);
+        tokens[tokens.length - 1] = enResolved;
+        nextEn = tokens.join(' ');
+      }
+      return withDualFieldUpdate(prev, 'name', 'en', nextEn);
+    });
+  };
+
+  const handleSecondParentTamilUpdate = (val: string) => {
+    setManualSecondParentTa(Boolean(val.trim()));
+    setSecondParentDraft((prev) => {
+      let next = withDualFieldUpdate(prev, 'name', 'ta', val);
+      if (val.trim()) {
+        const reflectedEn = translateTamilToEnglish(val, 'name');
+        if (reflectedEn) {
+          next = withDualFieldUpdate(next, 'name', 'en', reflectedEn);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSecondParentEnglishUpdate = (val: string) => {
+    setSecondParentDraft((prev) => {
+      let next = withDualFieldUpdate(prev, 'name', 'en', val);
+      if (val.trim()) {
+        const translatedTa = translateEnglishToTamil(val, 'name');
+        if (translatedTa && !manualSecondParentTa) {
+          next = withDualFieldUpdate(next, 'name', 'ta', translatedTa);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleUnionLocBufferTyping = (buffer: string) => {
+    if (!buffer) return;
+    const baseEn = translateTamilToEnglish(unionLocationTa, 'location');
+    const combinedEn = baseEn ? `${baseEn} ${buffer}`.trim() : buffer;
+    setUnionLocationEn(combinedEn);
+  };
+
+  const handleUnionLocCommit = (taWord: string, latinWord: string) => {
+    const enResolved = translateTamilToEnglish(taWord, 'location') || latinWord;
+    let nextEn = enResolved;
+    if (unionLocationEn.trim()) {
+      const tokens = unionLocationEn.trim().split(/\s+/);
+      tokens[tokens.length - 1] = enResolved;
+      nextEn = tokens.join(' ');
+    }
+    setUnionLocationEn(nextEn);
+  };
+
+  const handleUnionLocTamilUpdate = (val: string) => {
+    setManualUnionLocTa(Boolean(val.trim()));
+    setUnionLocationTa(val);
+    if (val.trim()) {
+      const reflected = translateTamilToEnglish(val, 'location');
+      if (reflected) setUnionLocationEn(reflected);
+    }
+  };
+
+  const handleUnionLocEnglishUpdate = (val: string) => {
+    setUnionLocationEn(val);
+    if (val.trim() && !manualUnionLocTa) {
+      const translated = translateEnglishToTamil(val, 'location');
+      if (translated) setUnionLocationTa(translated);
+    }
   };
 
   const renderLinguisticError = (
@@ -769,6 +922,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         placeholder={t.nameTamilPlaceholder}
                         invalid={Boolean(linguisticErrors.name)}
                         onChange={(val) => handleManualTamilUpdate('name', val)}
+                        onLatinBufferChange={(buf) => handleTamilBufferTyping('name', buf)}
+                        onCommitWithLatin={(ta, en) => handleTamilCommit('name', ta, en)}
                         autoFocus
                       />
                     </label>
@@ -785,9 +940,7 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         onAcceptCompanion={(taText) =>
                           handleAcceptCompanionField('name', taText)
                         }
-                        onChange={(val) =>
-                          setDraft((prev) => withDualFieldUpdate(prev, 'name', 'en', val))
-                        }
+                        onChange={(val) => handleEnglishUpdate('name', val)}
                       />
                     </label>
                   </div>
@@ -865,6 +1018,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         placeholder="மதுரை, தமிழ்நாடு"
                         invalid={Boolean(linguisticErrors.birthPlace)}
                         onChange={(val) => handleManualTamilUpdate('birthPlace', val)}
+                        onLatinBufferChange={(buf) => handleTamilBufferTyping('birthPlace', buf)}
+                        onCommitWithLatin={(ta, en) => handleTamilCommit('birthPlace', ta, en)}
                       />
                     </label>
                     <label className="field">
@@ -880,9 +1035,7 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         onAcceptCompanion={(taText) =>
                           handleAcceptCompanionField('birthPlace', taText)
                         }
-                        onChange={(val) =>
-                          setDraft((prev) => withDualFieldUpdate(prev, 'birthPlace', 'en', val))
-                        }
+                        onChange={(val) => handleEnglishUpdate('birthPlace', val)}
                       />
                     </label>
                   </div>
@@ -905,6 +1058,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         placeholder={t.occupationTamilPlaceholder}
                         invalid={Boolean(linguisticErrors.occupation)}
                         onChange={(val) => handleManualTamilUpdate('occupation', val)}
+                        onLatinBufferChange={(buf) => handleTamilBufferTyping('occupation', buf)}
+                        onCommitWithLatin={(ta, en) => handleTamilCommit('occupation', ta, en)}
                       />
                     </label>
                     <label className="field">
@@ -920,9 +1075,7 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         onAcceptCompanion={(taText) =>
                           handleAcceptCompanionField('occupation', taText)
                         }
-                        onChange={(val) =>
-                          setDraft((prev) => withDualFieldUpdate(prev, 'occupation', 'en', val))
-                        }
+                        onChange={(val) => handleEnglishUpdate('occupation', val)}
                       />
                     </label>
                   </div>
@@ -1023,6 +1176,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                           placeholder="விருப்பம்"
                           invalid={Boolean(linguisticErrors.restingPlace)}
                           onChange={(val) => handleManualTamilUpdate('restingPlace', val)}
+                          onLatinBufferChange={(buf) => handleTamilBufferTyping('restingPlace', buf)}
+                          onCommitWithLatin={(ta, en) => handleTamilCommit('restingPlace', ta, en)}
                         />
                       </label>
                       <label className="field">
@@ -1038,11 +1193,7 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                           onAcceptCompanion={(taText) =>
                             handleAcceptCompanionField('restingPlace', taText)
                           }
-                          onChange={(val) =>
-                            setDraft((prev) =>
-                              withDualFieldUpdate(prev, 'restingPlace', 'en', val),
-                            )
-                          }
+                          onChange={(val) => handleEnglishUpdate('restingPlace', val)}
                         />
                       </label>
                     </div>
@@ -1067,6 +1218,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         placeholder={t.biographyTamilPlaceholder}
                         invalid={Boolean(linguisticErrors.biography)}
                         onChange={(val) => handleManualTamilUpdate('biography', val)}
+                        onLatinBufferChange={(buf) => handleTamilBufferTyping('biography', buf)}
+                        onCommitWithLatin={(ta, en) => handleTamilCommit('biography', ta, en)}
                       />
                     </label>
                     <label className="field">
@@ -1084,9 +1237,7 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         onAcceptCompanion={(taText) =>
                           handleAcceptCompanionField('biography', taText)
                         }
-                        onChange={(val) =>
-                          setDraft((prev) => withDualFieldUpdate(prev, 'biography', 'en', val))
-                        }
+                        onChange={(val) => handleEnglishUpdate('biography', val)}
                       />
                     </label>
                   </div>
@@ -1175,12 +1326,9 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                               value={getDualValue(secondParentDraft, 'name', 'ta')}
                               placeholder={t.nameTamilPlaceholder}
                               invalid={Boolean(linguisticErrors.secondParentName)}
-                              onChange={(val) => {
-                                setManualSecondParentTa(Boolean(val.trim()));
-                                setSecondParentDraft((prev) =>
-                                  withDualFieldUpdate(prev, 'name', 'ta', val),
-                                );
-                              }}
+                              onChange={handleSecondParentTamilUpdate}
+                              onLatinBufferChange={handleSecondParentTamilBufferTyping}
+                              onCommitWithLatin={handleSecondParentTamilCommit}
                             />
                           </label>
                           <label className="field">
@@ -1199,11 +1347,7 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                                   withDualFieldUpdate(prev, 'name', 'ta', taText),
                                 );
                               }}
-                              onChange={(val) =>
-                                setSecondParentDraft((prev) =>
-                                  withDualFieldUpdate(prev, 'name', 'en', val),
-                                )
-                              }
+                              onChange={handleSecondParentEnglishUpdate}
                             />
                           </label>
                         </div>
@@ -1288,10 +1432,9 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                           value={unionLocationTa}
                           placeholder="மதுரை"
                           invalid={Boolean(linguisticErrors.unionLocation)}
-                          onChange={(val) => {
-                            setManualUnionLocTa(Boolean(val.trim()));
-                            setUnionLocationTa(val);
-                          }}
+                          onChange={handleUnionLocTamilUpdate}
+                          onLatinBufferChange={handleUnionLocBufferTyping}
+                          onCommitWithLatin={handleUnionLocCommit}
                         />
                       </label>
                       <label className="field">
@@ -1308,7 +1451,7 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                             setManualUnionLocTa(false);
                             setUnionLocationTa(taText);
                           }}
-                          onChange={(val) => setUnionLocationEn(val)}
+                          onChange={handleUnionLocEnglishUpdate}
                         />
                       </label>
                     </div>

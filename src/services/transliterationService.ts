@@ -12,6 +12,8 @@ const CURATED_TAMIL_LEXICON: Record<string, string[]> = {
   alagu: ['அழகு', 'அலகு'],
   azhagu: ['அழகு'],
   malai: ['மலை', 'மாலை'],
+  surendhiran: ['சுரேந்திரன்', 'சுரேந்திரா'],
+  surendran: ['சுரேந்திரன்', 'சுரேந்திரா'],
   ajith: ['அஜித்'],
   ajithkumar: ['அஜித்குமார்', 'அஜித் குமார்'],
   selvamani: ['செல்வமணி'],
@@ -115,6 +117,13 @@ const CURATED_TAMIL_LEXICON: Record<string, string[]> = {
   massachusetts: ['மாசசூசெட்ஸ்'],
   maine: ['மெய்ன்'],
   india: ['இந்தியா'],
+  canada: ['கனடா'],
+  montreal: ['மான்ட்ரியல்'],
+  america: ['அமெரிக்கா'],
+  singapore: ['சிங்கப்பூர்'],
+  malaysia: ['மலேசியா'],
+  australia: ['ஆஸ்திரேலியா'],
+  germany: ['ஜெர்மனி'],
   boston: ['பாஸ்டன்'],
   paris: ['பாரிஸ்'],
   london: ['லண்டன்'],
@@ -130,6 +139,11 @@ const CURATED_TAMIL_LEXICON: Record<string, string[]> = {
 };
 
 const OCCUPATION_LEXICON: Record<string, string[]> = {
+  software: ['மென்பொருள்', 'சாப்ட்வேர்'],
+  'software engineer': ['மென்பொருள் பொறியாளர்'],
+  developer: ['மென்பொருள் உருவாக்குநர்', 'உருவாக்குநர்'],
+  programmer: ['நிரலாளர்'],
+  hardware: ['வன்பொருள்'],
   teacher: ['ஆசிரியர்', 'டீச்சர்'],
   engineer: ['பொறியாளர்', 'இன்ஜினியர்'],
   doctor: ['மருத்துவர்', 'டாக்டர்'],
@@ -389,16 +403,125 @@ export function getLocalTamilTransliterations(
   };
 
   // Prioritize exact localized phonetic forms first over generic dictionary definitions
+  if (occHit) {
+    for (const entry of occHit) pushUnique(entry);
+  }
   if (exact) {
     for (const entry of exact) pushUnique(entry);
   }
   for (const item of generated) pushUnique(item);
 
-  if (occHit) {
-    for (const entry of occHit) pushUnique(entry);
-  }
-
   return combined.slice(0, 6);
+}
+
+const TAMIL_INDEPENDENT_VOWELS: Record<string, string> = {
+  அ: 'a',
+  ஆ: 'aa',
+  இ: 'i',
+  ஈ: 'ee',
+  உ: 'u',
+  ஊ: 'oo',
+  எ: 'e',
+  ஏ: 'ee',
+  ஐ: 'ai',
+  ஒ: 'o',
+  ஓ: 'oo',
+  ஔ: 'au',
+};
+
+const TAMIL_BASE_CONSONANTS: Record<string, string> = {
+  க: 'k',
+  ங: 'ng',
+  ச: 's',
+  ஞ: 'nj',
+  ட: 't',
+  ண: 'n',
+  த: 'th',
+  ந: 'n',
+  ன: 'n',
+  ப: 'p',
+  ம: 'm',
+  ய: 'y',
+  ர: 'r',
+  ற: 'r',
+  ல: 'l',
+  ள: 'l',
+  ழ: 'zh',
+  வ: 'v',
+  ஜ: 'j',
+  ஷ: 'sh',
+  ஸ: 's',
+  ஹ: 'h',
+};
+
+const TAMIL_VOWEL_SIGNS: Record<string, string> = {
+  '\u0BBE': 'aa', // ா
+  '\u0BBF': 'i', // ி
+  '\u0BC0': 'ee', // ீ
+  '\u0BC1': 'u', // ு
+  '\u0BC2': 'oo', // ூ
+  '\u0BC6': 'e', // ெ
+  '\u0BC7': 'ee', // ே
+  '\u0BC8': 'ai', // ை
+  '\u0BCA': 'o', // ொ
+  '\u0BCB': 'oo', // ோ
+  '\u0BCC': 'au', // ௌ
+};
+
+const TAMIL_PULLI = '\u0BCD';
+
+export function getCuratedEnglishForTamil(tamilWord: string): string | undefined {
+  const clean = tamilWord.trim();
+  if (!clean) return undefined;
+  for (const [en, list] of Object.entries(CURATED_TAMIL_LEXICON)) {
+    if (list.includes(clean)) {
+      return en.charAt(0).toUpperCase() + en.slice(1);
+    }
+  }
+  for (const [en, list] of Object.entries(OCCUPATION_LEXICON)) {
+    if (list.includes(clean)) {
+      return en.charAt(0).toUpperCase() + en.slice(1);
+    }
+  }
+  return undefined;
+}
+
+export function transliterateTamilToLatin(text: string): string {
+  if (!text || !text.trim()) return '';
+  const words = text.trim().split(/\s+/);
+  return words
+    .map((word) => {
+      const clean = word.replace(/[.,/#!$%^&*;:{}=\-_`~()]/g, '');
+      const curated = getCuratedEnglishForTamil(clean);
+      if (curated) return curated;
+
+      let latin = '';
+      const chars = Array.from(word);
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        if (TAMIL_INDEPENDENT_VOWELS[ch]) {
+          latin += TAMIL_INDEPENDENT_VOWELS[ch];
+        } else if (TAMIL_BASE_CONSONANTS[ch]) {
+          const next = chars[i + 1];
+          const consonant = TAMIL_BASE_CONSONANTS[ch];
+          if (next === TAMIL_PULLI) {
+            latin += consonant;
+            i++;
+          } else if (next && TAMIL_VOWEL_SIGNS[next]) {
+            latin += consonant + TAMIL_VOWEL_SIGNS[next];
+            i++;
+          } else {
+            latin += consonant + 'a';
+          }
+        } else if (ch === '\u0B83') {
+          latin += 'k';
+        } else {
+          latin += ch;
+        }
+      }
+      return latin ? latin.charAt(0).toUpperCase() + latin.slice(1) : word;
+    })
+    .join(' ');
 }
 
 /**

@@ -1,4 +1,10 @@
 import { getTranslationProvider } from '../core/updateHooks';
+import {
+  getCuratedEnglishForTamil,
+  getCuratedTamilTransliterations,
+  getLocalTamilTransliterations,
+  transliterateTamilToLatin,
+} from './transliterationService';
 import type {
   LanguageCode,
   Person,
@@ -55,7 +61,11 @@ const ARCHIVAL_GLOSSARY_EN_TA: Record<string, string> = {
   'teacher': 'ஆசிரியர்',
   'school principal': 'பள்ளித் தலைமை ஆசிரியர்',
   'professor': 'பேராசிரியர்',
+  'software': 'மென்பொருள்',
   'software engineer': 'மென்பொருள் பொறியாளர்',
+  'hardware': 'வன்பொருள்',
+  'developer': 'மென்பொருள் உருவாக்குநர்',
+  'programmer': 'நிரலாளர்',
   'civil engineer': 'குடிசார் பொறியாளர்',
   'mechanical engineer': 'இயந்திரப் பொறியாளர்',
   'farmer': 'விவசாயி',
@@ -113,6 +123,10 @@ const SEMANTIC_DICTIONARY_EN_TA: Record<string, string[]> = {
   nurse: ['செவிலியர்'],
   pharmacist: ['மருந்தாளர்'],
   dentist: ['பல் மருத்துவர்'],
+  software: ['மென்பொருள்'],
+  hardware: ['வன்பொருள்'],
+  developer: ['மென்பொருள் உருவாக்குநர்', 'உருவாக்குநர்'],
+  programmer: ['நிரலாளர்'],
   engineer: ['பொறியாளர்'],
   engineering: ['பொறியியல்'],
   architect: ['கட்டிடக்கலைஞர்'],
@@ -258,6 +272,194 @@ const SEMANTIC_DICTIONARY_TA_EN: Map<string, Set<string>> = (() => {
 const ARCHIVAL_GLOSSARY_TA_EN: Record<string, string> = Object.fromEntries(
   Object.entries(ARCHIVAL_GLOSSARY_EN_TA).map(([en, ta]) => [ta, toTitleCase(en)]),
 );
+
+export const ENGLISH_TO_TAMIL_PLACES: Record<string, string> = {
+  canada: 'கனடா',
+  montreal: 'மான்ட்ரியல்',
+  india: 'இந்தியா',
+  france: 'பிரான்ஸ்',
+  lyon: 'லியோன்',
+  annecy: 'அன்னெசி',
+  paris: 'பாரிஸ்',
+  london: 'லண்டன்',
+  japan: 'ஜப்பான்',
+  kyoto: 'கியோட்டோ',
+  sweden: 'சுவீடன்',
+  uppsala: 'உப்சாலா',
+  germany: 'ஜெர்மனி',
+  america: 'அமெரிக்கா',
+  usa: 'அமெரிக்கா',
+  boston: 'பாஸ்டன்',
+  portland: 'போர்ட்லேண்ட்',
+  maine: 'மெய்ன்',
+  cambridge: 'கேம்பிரிட்ஜ்',
+  chennai: 'சென்னை',
+  madras: 'சென்னை',
+  madurai: 'மதுரை',
+  coimbatore: 'கோயம்புத்தூர்',
+  kovai: 'கோவை',
+  trichy: 'திருச்சி',
+  tiruchirappalli: 'திருச்சிராப்பள்ளி',
+  salem: 'சேலம்',
+  erode: 'ஈரோடு',
+  tiruppur: 'திருப்பூர்',
+  tirupur: 'திருப்பூர்',
+  pollachi: 'பொள்ளாச்சி',
+  dindigul: 'திண்டுக்கல்',
+  karur: 'கரூர்',
+  vellore: 'வேலூர்',
+  thanjavur: 'தஞ்சாவூர்',
+  palani: 'பழனி',
+  kanchipuram: 'காஞ்சிபுரம்',
+  puducherry: 'புதுச்சேரி',
+  pondicherry: 'புதுச்சேரி',
+  nagercoil: 'நாகர்கோவில்',
+  tirunelveli: 'திருநெல்வேலி',
+  thoothukudi: 'தூத்துக்குடி',
+  hosur: 'ஓசூர்',
+  cuddalore: 'கடலூர்',
+  karaikudi: 'காரைக்குடி',
+  kumbakonam: 'கும்பகோணம்',
+  ooty: 'ஊட்டி',
+  udhagamandalam: 'உதகமண்டலம்',
+  velachery: 'வேளச்சேரி',
+  tambaram: 'தாம்பரம்',
+  adyar: 'அடையாறு',
+  mylapore: 'மயிலாப்பூர்',
+  rameswaram: 'ராமேஸ்வரம்',
+  kanyakumari: 'கன்னியாகுமரி',
+  sivakasi: 'சிவகாசி',
+  tenkasi: 'தென்காசி',
+  theni: 'தேனி',
+  krishnagiri: 'கிருஷ்ணகிரி',
+  dharmapuri: 'தர்மபுரி',
+  sriperumbudur: 'ஸ்ரீபெரும்புதூர்',
+  singapore: 'சிங்கப்பூர்',
+  malaysia: 'மலேசியா',
+  australia: 'ஆஸ்திரேலியா',
+  maravapatty: 'மரவப்பட்டி',
+  maravapatti: 'மரவப்பட்டி',
+  kovilpatti: 'கோவில்பட்டி',
+  pudupatti: 'புதுப்பட்டி',
+  mettupalayam: 'மேட்டுப்பாளையம்',
+  udumalpet: 'உடுமலைப்பேட்டை',
+  aruppukkottai: 'அருப்புக்கோட்டை',
+  sattur: 'சாத்தூர்',
+};
+
+export const TAMIL_TO_ENGLISH_PLACES: Record<string, string> = (() => {
+  const map: Record<string, string> = {};
+  for (const [en, ta] of Object.entries(ENGLISH_TO_TAMIL_PLACES)) {
+    if (!map[ta]) {
+      map[ta] = toTitleCase(en);
+    }
+  }
+  map['கோவை'] = 'Coimbatore';
+  map['மெட்ராஸ்'] = 'Chennai';
+  map['பாண்டிச்சேரி'] = 'Puducherry';
+  map['மறவப்பட்டி'] = 'Maravapatty';
+  map['மரவைப்பட்டி'] = 'Maravapatty';
+  map['உதகமண்டலம்'] = 'Udhagamandalam';
+  return map;
+})();
+
+export function translateTamilToEnglish(
+  taText: string,
+  context: TranslationFieldContext = 'name',
+): string {
+  const clean = taText.trim();
+  if (!clean) return '';
+
+  // 1. Direct glossary hits
+  if (ARCHIVAL_GLOSSARY_TA_EN[clean]) {
+    return ARCHIVAL_GLOSSARY_TA_EN[clean];
+  }
+  if (TAMIL_TO_ENGLISH_PLACES[clean]) {
+    return TAMIL_TO_ENGLISH_PLACES[clean];
+  }
+  const semanticEnglish = Array.from(SEMANTIC_DICTIONARY_TA_EN.get(clean) ?? [])[0];
+  if (semanticEnglish) {
+    return toTitleCase(semanticEnglish);
+  }
+
+  // 2. Curated name lexicon check
+  const curatedEnglishName = getCuratedEnglishForTamil(clean);
+  if (curatedEnglishName) {
+    return curatedEnglishName;
+  }
+
+  // 3. Multi-word phrase translation (e.g. "மான்ட்ரியல், கனடா" or "சென்னை, தமிழ்நாடு")
+  if (clean.includes(',') || clean.includes(' ') || clean.includes('/')) {
+    const parts = clean.split(/([, /]+)/);
+    const translatedParts = parts.map((part) => {
+      const trimmed = part.trim();
+      if (!trimmed || /^[, /]+$/.test(trimmed)) return part;
+      return translateTamilToEnglish(trimmed, context) || part;
+    });
+    const joined = translatedParts.join('');
+    if (!/[\u0B80-\u0BFF]/.test(joined)) {
+      return joined;
+    }
+  }
+
+  // 4. Cached contextual translation (e.g. from previous Google Translate)
+  const cached = getCachedTranslation(clean, 'en', context);
+  if (cached && !/[\u0B80-\u0BFF]/.test(cached)) {
+    return toTitleCase(cached);
+  }
+
+  // 5. Algorithmic transliteration for names and locations
+  return transliterateTamilToLatin(clean);
+}
+
+export function translateEnglishToTamil(
+  enText: string,
+  context: TranslationFieldContext = 'name',
+): string {
+  const clean = enText.trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+
+  // 1. Archival glossary hit
+  if (ARCHIVAL_GLOSSARY_EN_TA[lower]) {
+    return ARCHIVAL_GLOSSARY_EN_TA[lower];
+  }
+
+  // 2. Semantic dictionary hit for occupations / prose
+  if (isSemanticContext(context)) {
+    const sem = SEMANTIC_DICTIONARY_EN_TA[lower]?.[0];
+    if (sem) return sem;
+  }
+
+  // 3. Place names hit
+  if (context === 'location') {
+    if (ENGLISH_TO_TAMIL_PLACES[lower]) {
+      return ENGLISH_TO_TAMIL_PLACES[lower];
+    }
+  }
+
+  // 4. Curated name lexicon hit
+  const curated = getCuratedTamilTransliterations(lower)?.[0];
+  if (curated) return curated;
+
+  // 5. Multi-word segmentation (e.g. "Montreal, Canada")
+  if (clean.includes(',') || clean.includes(' ') || clean.includes('/')) {
+    const parts = clean.split(/([, /]+)/);
+    const translated = parts.map((part) => {
+      const trimmed = part.trim();
+      if (!trimmed || /^[, /]+$/.test(trimmed)) return part;
+      return translateEnglishToTamil(trimmed, context) || part;
+    });
+    return translated.join('');
+  }
+
+  // 6. Cached translation
+  const cached = getCachedTranslation(clean, 'ta', context);
+  if (cached && /[\u0B80-\u0BFF]/.test(cached)) return cached;
+
+  // 7. Local phonetic engine
+  return getLocalTamilTransliterations(clean, context === 'name' ? 'name' : undefined)[0] ?? clean;
+}
 
 function toTitleCase(str: string): string {
   return str.replace(/\b\w/g, (ch) => ch.toUpperCase());

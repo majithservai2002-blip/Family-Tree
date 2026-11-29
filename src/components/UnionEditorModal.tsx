@@ -3,7 +3,12 @@ import { Trash2, X } from 'lucide-react';
 import { validateCrossLingualPair } from '../engine/linguisticValidation';
 import { formatFullName } from '../engine/lineageGraph';
 import { getTranslations } from '../i18n/translations';
-import { detectLanguage, translateTextBilingual } from '../services/translationService';
+import {
+  detectLanguage,
+  translateEnglishToTamil,
+  translateTamilToEnglish,
+  translateTextBilingual,
+} from '../services/translationService';
 import type { FamilyArchive, LanguageCode, Union, UnionDraft, UnionKind } from '../types/lineage';
 import { TransliteratedInput } from './TransliteratedInput';
 
@@ -64,6 +69,80 @@ export const UnionEditorModal: React.FC<UnionEditorModalProps> = ({
     void semanticRevision;
     return validateCrossLingualPair(notesEn, notesTa, 'notes', lang);
   }, [notesEn, notesTa, lang, semanticRevision]);
+
+  const handleLocationBufferTyping = (buffer: string) => {
+    if (!buffer) return;
+    const baseEn = translateTamilToEnglish(locationTa, 'location');
+    const combinedEn = baseEn ? `${baseEn} ${buffer}`.trim() : buffer;
+    setLocationEn(combinedEn);
+  };
+
+  const handleLocationCommit = (taWord: string, latinWord: string) => {
+    const enResolved = translateTamilToEnglish(taWord, 'location') || latinWord;
+    let nextEn = enResolved;
+    if (locationEn.trim()) {
+      const tokens = locationEn.trim().split(/\s+/);
+      tokens[tokens.length - 1] = enResolved;
+      nextEn = tokens.join(' ');
+    }
+    setLocationEn(nextEn);
+  };
+
+  const handleLocationTamilUpdate = (val: string) => {
+    setManualLocTa(Boolean(val.trim()));
+    setLocationTa(val);
+    if (val.trim()) {
+      const reflected = translateTamilToEnglish(val, 'location');
+      if (reflected) setLocationEn(reflected);
+    }
+  };
+
+  const handleLocationEnglishUpdate = (val: string) => {
+    setLocationEn(val);
+    if (val.trim()) {
+      const translated = translateEnglishToTamil(val, 'location');
+      if (translated && !manualLocTa) {
+        setLocationTa(translated);
+      }
+    }
+  };
+
+  const handleNotesBufferTyping = (buffer: string) => {
+    if (!buffer) return;
+    const baseEn = translateTamilToEnglish(notesTa, 'biography');
+    const combinedEn = baseEn ? `${baseEn} ${buffer}`.trim() : buffer;
+    setNotesEn(combinedEn);
+  };
+
+  const handleNotesCommit = (taWord: string, latinWord: string) => {
+    const enResolved = translateTamilToEnglish(taWord, 'biography') || latinWord;
+    let nextEn = enResolved;
+    if (notesEn.trim()) {
+      const tokens = notesEn.trim().split(/\s+/);
+      tokens[tokens.length - 1] = enResolved;
+      nextEn = tokens.join(' ');
+    }
+    setNotesEn(nextEn);
+  };
+
+  const handleNotesTamilUpdate = (val: string) => {
+    setManualNotesTa(Boolean(val.trim()));
+    setNotesTa(val);
+    if (val.trim()) {
+      const reflected = translateTamilToEnglish(val, 'biography');
+      if (reflected) setNotesEn(reflected);
+    }
+  };
+
+  const handleNotesEnglishUpdate = (val: string) => {
+    setNotesEn(val);
+    if (val.trim()) {
+      const translated = translateEnglishToTamil(val, 'biography');
+      if (translated && !manualNotesTa) {
+        setNotesTa(translated);
+      }
+    }
+  };
 
   useEffect(() => {
     const cleanEn = notesEn.trim();
@@ -185,10 +264,9 @@ export const UnionEditorModal: React.FC<UnionEditorModalProps> = ({
                   value={locationTa}
                   placeholder="மதுரை"
                   invalid={!locationValidation.valid}
-                  onChange={(val) => {
-                    setManualLocTa(Boolean(val.trim()));
-                    setLocationTa(val);
-                  }}
+                  onChange={handleLocationTamilUpdate}
+                  onLatinBufferChange={handleLocationBufferTyping}
+                  onCommitWithLatin={handleLocationCommit}
                 />
               </label>
               <label className="field">
@@ -205,7 +283,7 @@ export const UnionEditorModal: React.FC<UnionEditorModalProps> = ({
                     setManualLocTa(false);
                     setLocationTa(taText);
                   }}
-                  onChange={(val) => setLocationEn(val)}
+                  onChange={handleLocationEnglishUpdate}
                 />
               </label>
             </div>
@@ -240,10 +318,9 @@ export const UnionEditorModal: React.FC<UnionEditorModalProps> = ({
                   fieldContext="biography"
                   value={notesTa}
                   invalid={!notesValidation.valid}
-                  onChange={(val) => {
-                    setManualNotesTa(Boolean(val.trim()));
-                    setNotesTa(val);
-                  }}
+                  onChange={handleNotesTamilUpdate}
+                  onLatinBufferChange={handleNotesBufferTyping}
+                  onCommitWithLatin={handleNotesCommit}
                 />
               </label>
               <label className="field">
@@ -261,7 +338,7 @@ export const UnionEditorModal: React.FC<UnionEditorModalProps> = ({
                     setManualNotesTa(false);
                     setNotesTa(taText);
                   }}
-                  onChange={(val) => setNotesEn(val)}
+                  onChange={handleNotesEnglishUpdate}
                 />
               </label>
             </div>

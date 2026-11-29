@@ -26,7 +26,9 @@ import {
   getSemanticTamilOptions,
   refineContextualTranslation,
   resolvePersonLocalizedField,
+  translateEnglishToTamil,
   translatePersonFields,
+  translateTamilToEnglish,
 } from '../../services/translationService';
 import { exportArchiveBundle, importArchiveBundle } from '../../storage/archiveDb';
 import type { PersonDraft, PrivatePhoneRecord, UserSession } from '../../types/lineage';
@@ -951,6 +953,14 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
     const farmingWrong = validateCrossLingualPair('FARMING', 'மருத்துவர்', 'occupation', 'ta');
     expect(farmingWrong.valid).toBe(false);
     expect(farmingWrong.suggestedTamil).toBe('விவசாயம்');
+
+    // 5. Bidirectional translation modularity and reversibility
+    expect(translateEnglishToTamil('Software Engineer', 'occupation')).toBe('மென்பொருள் பொறியாளர்');
+    expect(translateTamilToEnglish('மென்பொருள் பொறியாளர்', 'occupation')).toBe('Software Engineer');
+    expect(translateEnglishToTamil('Canada', 'location')).toBe('கனடா');
+    expect(translateTamilToEnglish('கனடா', 'location')).toBe('Canada');
+    expect(translateEnglishToTamil('Montreal, Canada', 'location')).toBe('மான்ட்ரியல், கனடா');
+    expect(translateTamilToEnglish('சுரேந்திரன்', 'name')).toBe('Surendhiran');
   });
 
   it('enforces DRM shortcut detection, strict Tamil Unicode whitelisting, and Family Representative scoped approval without deletion rights', () => {

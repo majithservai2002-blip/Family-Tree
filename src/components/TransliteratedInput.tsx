@@ -19,6 +19,8 @@ interface TransliteratedInputProps {
   translitMode: 'inline-replace' | 'companion-suggest';
   fieldContext?: TranslatableField;
   onAcceptCompanion?: (tamilText: string) => void;
+  onLatinBufferChange?: (buffer: string) => void;
+  onCommitWithLatin?: (tamilText: string, latinText: string) => void;
   companionLocked?: boolean;
   companionValue?: string;
   multiline?: boolean;
@@ -53,6 +55,8 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
   translitMode,
   fieldContext = 'name',
   onAcceptCompanion,
+  onLatinBufferChange,
+  onCommitWithLatin,
   companionLocked = false,
   multiline = false,
   rows = 3,
@@ -184,6 +188,10 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
         merged.push(item);
       }
     };
+    if (isSemanticContext(txContext)) {
+      const semanticMatches = getSemanticTamilOptions(activeToken, txContext);
+      semanticMatches.forEach(push);
+    }
     const curated = getCuratedTamilTransliterations(activeToken);
     if (curated) curated.forEach(push);
     if (remoteSuggestions.token === activeToken.toLowerCase()) {
@@ -191,7 +199,7 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
     }
     localTokenCandidates.forEach(push);
     return merged.slice(0, 6);
-  }, [isSemanticCompanion, activeToken, localTokenCandidates, remoteSuggestions]);
+  }, [isSemanticCompanion, activeToken, txContext, localTokenCandidates, remoteSuggestions]);
 
   const companionPrefix = useMemo(() => {
     if (isSemanticCompanion || translitMode !== 'companion-suggest' || precedingWords.length === 0) {
@@ -268,8 +276,10 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
     refocusInput = true,
   ) => {
     const cleanTamil = whitelistUnicodeTamil(chosenTamil).value;
+    const committedLatin = latinBuffer;
     if (!cleanTamil) {
       setLatinBuffer('');
+      onLatinBufferChange?.('');
       return;
     }
     const base = sanitizedPermanentValue;
@@ -280,10 +290,12 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
     const nextCaret = pos + inserted.length;
 
     setLatinBuffer('');
+    onLatinBufferChange?.('');
     setDismissedForQuery(null);
     setActiveIndex(0);
     setCaretPos(nextCaret);
     onChange(nextVal);
+    onCommitWithLatin?.(cleanTamil, committedLatin);
 
     if (refocusInput) {
       requestAnimationFrame(() => {
@@ -333,7 +345,11 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
         } else {
           setCaretPos(start);
         }
-        setLatinBuffer((prev) => prev + e.key);
+        setLatinBuffer((prev) => {
+          const next = prev + e.key;
+          onLatinBufferChange?.(next);
+          return next;
+        });
         setEditedWhileFocused(true);
         setDismissedForQuery(null);
         setActiveIndex(0);
@@ -355,7 +371,11 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
 
       if (e.key === 'Backspace' && latinBuffer.length > 0) {
         e.preventDefault();
-        setLatinBuffer((prev) => prev.slice(0, -1));
+        setLatinBuffer((prev) => {
+          const next = prev.slice(0, -1);
+          onLatinBufferChange?.(next);
+          return next;
+        });
         setActiveIndex(0);
         return;
       }
@@ -364,6 +384,7 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
         e.preventDefault();
         e.stopPropagation();
         setLatinBuffer('');
+        onLatinBufferChange?.('');
         return;
       }
     }
@@ -488,13 +509,16 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
         suggestions[boundedIndex] ??
         suggestions[0] ??
         getLocalTamilTransliterations(latinBuffer, fieldContext)[0];
+      const committedLatin = latinBuffer;
       if (fallback) {
         const cleanTamil = whitelistUnicodeTamil(fallback).value;
         const base = sanitizedPermanentValue;
         const pos = Math.min(effectiveCaret, base.length);
         onChange(whitelistUnicodeTamil(`${base.slice(0, pos)}${cleanTamil}${base.slice(pos)}`).value);
+        onCommitWithLatin?.(cleanTamil, committedLatin);
       }
       setLatinBuffer('');
+      onLatinBufferChange?.('');
     }
     setFocused(false);
     setEditedWhileFocused(false);
