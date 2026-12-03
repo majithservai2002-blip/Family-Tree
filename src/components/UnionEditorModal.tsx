@@ -5,6 +5,7 @@ import { formatFullName } from '../engine/lineageGraph';
 import { getTranslations } from '../i18n/translations';
 import {
   detectLanguage,
+  resolveCommittedEnglishWord,
   translateEnglishToTamil,
   translateTamilToEnglish,
   translateTextBilingual,
@@ -60,6 +61,10 @@ export const UnionEditorModal: React.FC<UnionEditorModalProps> = ({
   const [manualNotesTa, setManualNotesTa] = useState(false);
   const [semanticRevision, setSemanticRevision] = useState(0);
   const attemptedNotesRef = useRef<Set<string>>(new Set());
+  const committedEnPrefixRef = useRef<Record<'location' | 'notes', string>>({
+    location: initialUnionField(union, 'location', 'en').trim(),
+    notes: initialUnionField(union, 'notes', 'en').trim(),
+  });
 
   const locationValidation = useMemo(
     () => validateCrossLingualPair(locationEn, locationTa, 'location', lang),
@@ -70,34 +75,47 @@ export const UnionEditorModal: React.FC<UnionEditorModalProps> = ({
     return validateCrossLingualPair(notesEn, notesTa, 'notes', lang);
   }, [notesEn, notesTa, lang, semanticRevision]);
 
-  const handleLocationBufferTyping = (buffer: string) => {
-    if (!buffer) return;
-    const baseEn = translateTamilToEnglish(locationTa, 'location');
+  const handleLocationBufferTyping = (buffer: string, prevBuffer = '') => {
+    if (prevBuffer === '' && buffer.length > 0) {
+      committedEnPrefixRef.current.location = locationTa.trim() ? locationEn.trim() : '';
+    }
+    const baseEn = committedEnPrefixRef.current.location ?? '';
+    if (!buffer) {
+      setLocationEn(baseEn);
+      return;
+    }
     const combinedEn = baseEn ? `${baseEn} ${buffer}`.trim() : buffer;
     setLocationEn(combinedEn);
   };
 
   const handleLocationCommit = (taWord: string, latinWord: string) => {
-    const enResolved = translateTamilToEnglish(taWord, 'location') || latinWord;
-    let nextEn = enResolved;
-    if (locationEn.trim()) {
-      const tokens = locationEn.trim().split(/\s+/);
-      tokens[tokens.length - 1] = enResolved;
-      nextEn = tokens.join(' ');
-    }
+    const enResolved = resolveCommittedEnglishWord(taWord, latinWord, 'location');
+    const baseEn = committedEnPrefixRef.current.location ?? '';
+    const nextEn = baseEn ? `${baseEn} ${enResolved}`.trim() : enResolved;
+    committedEnPrefixRef.current.location = nextEn;
     setLocationEn(nextEn);
   };
 
-  const handleLocationTamilUpdate = (val: string) => {
+  const handleLocationTamilUpdate = (
+    val: string,
+    meta?: { fromLatinCommit?: boolean },
+  ) => {
     setManualLocTa(Boolean(val.trim()));
     setLocationTa(val);
+    if (meta?.fromLatinCommit) return;
     if (val.trim()) {
       const reflected = translateTamilToEnglish(val, 'location');
-      if (reflected) setLocationEn(reflected);
+      if (reflected) {
+        committedEnPrefixRef.current.location = reflected;
+        setLocationEn(reflected);
+      }
+    } else {
+      committedEnPrefixRef.current.location = '';
     }
   };
 
   const handleLocationEnglishUpdate = (val: string) => {
+    committedEnPrefixRef.current.location = val.trim();
     setLocationEn(val);
     if (val.trim()) {
       const translated = translateEnglishToTamil(val, 'location');
@@ -107,34 +125,47 @@ export const UnionEditorModal: React.FC<UnionEditorModalProps> = ({
     }
   };
 
-  const handleNotesBufferTyping = (buffer: string) => {
-    if (!buffer) return;
-    const baseEn = translateTamilToEnglish(notesTa, 'biography');
+  const handleNotesBufferTyping = (buffer: string, prevBuffer = '') => {
+    if (prevBuffer === '' && buffer.length > 0) {
+      committedEnPrefixRef.current.notes = notesTa.trim() ? notesEn.trim() : '';
+    }
+    const baseEn = committedEnPrefixRef.current.notes ?? '';
+    if (!buffer) {
+      setNotesEn(baseEn);
+      return;
+    }
     const combinedEn = baseEn ? `${baseEn} ${buffer}`.trim() : buffer;
     setNotesEn(combinedEn);
   };
 
   const handleNotesCommit = (taWord: string, latinWord: string) => {
-    const enResolved = translateTamilToEnglish(taWord, 'biography') || latinWord;
-    let nextEn = enResolved;
-    if (notesEn.trim()) {
-      const tokens = notesEn.trim().split(/\s+/);
-      tokens[tokens.length - 1] = enResolved;
-      nextEn = tokens.join(' ');
-    }
+    const enResolved = resolveCommittedEnglishWord(taWord, latinWord, 'biography');
+    const baseEn = committedEnPrefixRef.current.notes ?? '';
+    const nextEn = baseEn ? `${baseEn} ${enResolved}`.trim() : enResolved;
+    committedEnPrefixRef.current.notes = nextEn;
     setNotesEn(nextEn);
   };
 
-  const handleNotesTamilUpdate = (val: string) => {
+  const handleNotesTamilUpdate = (
+    val: string,
+    meta?: { fromLatinCommit?: boolean },
+  ) => {
     setManualNotesTa(Boolean(val.trim()));
     setNotesTa(val);
+    if (meta?.fromLatinCommit) return;
     if (val.trim()) {
       const reflected = translateTamilToEnglish(val, 'biography');
-      if (reflected) setNotesEn(reflected);
+      if (reflected) {
+        committedEnPrefixRef.current.notes = reflected;
+        setNotesEn(reflected);
+      }
+    } else {
+      committedEnPrefixRef.current.notes = '';
     }
   };
 
   const handleNotesEnglishUpdate = (val: string) => {
+    committedEnPrefixRef.current.notes = val.trim();
     setNotesEn(val);
     if (val.trim()) {
       const translated = translateEnglishToTamil(val, 'biography');

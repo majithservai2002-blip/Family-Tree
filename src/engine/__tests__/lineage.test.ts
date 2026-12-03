@@ -25,6 +25,7 @@ import {
   enrichDraftWithBilingualTranslations,
   getSemanticTamilOptions,
   refineContextualTranslation,
+  resolveCommittedEnglishWord,
   resolvePersonLocalizedField,
   translateEnglishToTamil,
   translatePersonFields,
@@ -33,6 +34,12 @@ import {
 import { exportArchiveBundle, importArchiveBundle } from '../../storage/archiveDb';
 import type { PersonDraft, PrivatePhoneRecord, UserSession } from '../../types/lineage';
 import { isCaptureShortcutEvent } from '../../services/screenProtection';
+import {
+  clearCustomEntrySound,
+  getEntrySoundState,
+  initAndPlayEntrySound,
+  toggleEntrySoundMute,
+} from '../../services/soundService';
 import {
   getLocalTamilTransliterations,
   whitelistUnicodeTamil,
@@ -961,6 +968,12 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
     expect(translateTamilToEnglish('கனடா', 'location')).toBe('Canada');
     expect(translateEnglishToTamil('Montreal, Canada', 'location')).toBe('மான்ட்ரியல், கனடா');
     expect(translateTamilToEnglish('சுரேந்திரன்', 'name')).toBe('Surendhiran');
+
+    // 6. Commit English spelling preservation (e.g. "Adam" committed to "ஆடம்" stays "Adam", not "Aatam")
+    expect(resolveCommittedEnglishWord('ஆடம்', 'Adam', 'name')).toBe('Adam');
+    expect(resolveCommittedEnglishWord('ஆடம்', 'adam', 'name')).toBe('Adam');
+    expect(resolveCommittedEnglishWord('கனடா', 'canada', 'location')).toBe('Canada');
+    expect(resolveCommittedEnglishWord('மென்பொருள்', 'software', 'occupation')).toBe('Software');
   });
 
   it('enforces DRM shortcut detection, strict Tamil Unicode whitelisting, and Family Representative scoped approval without deletion rights', () => {
@@ -1370,5 +1383,14 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
       hadConnectedDescendants: true,
     });
     expect(deletedRes.archive.deletedPeople?.[0]?.descendantCount).toBeGreaterThan(0);
+  });
+
+  it('handles missing entry sound files and mute toggles silently without throwing errors', async () => {
+    await expect(initAndPlayEntrySound()).resolves.toBeUndefined();
+    const state = getEntrySoundState();
+    expect(state.hasSound).toBe(false);
+    expect(state.playing).toBe(false);
+    await expect(toggleEntrySoundMute()).resolves.toBe(true);
+    expect(() => clearCustomEntrySound()).not.toThrow();
   });
 });

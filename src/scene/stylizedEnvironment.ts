@@ -18,8 +18,8 @@ interface CloudInstance {
 const WATER_LEVEL = -0.55;
 const SUN_DIR = new THREE.Vector3(-0.62, 0.28, -0.73).normalize();
 const WIND_DIR = new THREE.Vector2(0.86, 0.51).normalize();
-const SCATTER_HORIZON_COLOR = new THREE.Color('#D5E6D8');
-const SCATTER_SUN_COLOR = new THREE.Color('#FCE0AF');
+const SCATTER_HORIZON_COLOR = new THREE.Color('#B8DEC0');
+const SCATTER_SUN_COLOR = new THREE.Color('#DDF0C6');
 
 /**
  * Center X of the meandering valley stream for a given Z coordinate.
@@ -150,6 +150,146 @@ function createBotanicalLeafClusterTexture(): THREE.CanvasTexture {
       ctx.stroke();
 
       ctx.restore();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Lightweight painted forest treeline cluster texture (conifers + layered broadleaf crowns)
+ * used on single-draw-call instanced backdrop cards to seamlessly bridge the 3D trees to the mountains.
+ */
+function createForestBackdropTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    let seed = 4231;
+    const rand = () => {
+      seed = (seed * 48271) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Subtle shaded moss-pine lower underbrush anchoring canopy into terrain
+    ctx.fillStyle = '#153F1D';
+    for (let i = 0; i < 14; i++) {
+      const tx = 58 + (i / 13) * (w - 116) + (rand() - 0.5) * 16;
+      const tw = 4 + rand() * 5;
+      const th = 30 + rand() * 38;
+      ctx.fillRect(tx - tw * 0.5, h - th, tw, th);
+    }
+
+    // Back row: lush pine silhouettes & tall evergreen spires kept well inside horizontal bounds
+    for (let i = 0; i < 24; i++) {
+      const cx = 56 + (i / 23) * (w - 112) + (rand() - 0.5) * 14;
+      const edgeNorm = Math.abs(cx / w - 0.5) * 2;
+      const peakY = 26 + rand() * 52 + Math.pow(edgeNorm, 1.6) * 82;
+      const halfW = (20 + rand() * 18) * (1 - edgeNorm * 0.25);
+      const grad = ctx.createLinearGradient(cx, peakY, cx, h);
+      grad.addColorStop(0, '#3C913A');
+      grad.addColorStop(0.45, '#216A2A');
+      grad.addColorStop(1, '#14491D');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(cx, peakY);
+      ctx.quadraticCurveTo(cx + halfW * 0.68, (peakY + h) * 0.52, cx + halfW, h);
+      ctx.lineTo(cx - halfW, h);
+      ctx.quadraticCurveTo(cx - halfW * 0.68, (peakY + h) * 0.52, cx, peakY);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Mid/front row: layered, irregular broadleaf crowns harmonized with foreground meadow greens
+    for (let i = 0; i < 42; i++) {
+      const cx = 58 + rand() * (w - 116);
+      const edgeFade = 1 - Math.pow(Math.abs(cx / w - 0.5) * 2, 1.7);
+
+      const crownRadius = (20 + rand() * 20) * (0.58 + edgeFade * 0.42);
+      const cy = h - 22 - rand() * (118 * edgeFade);
+      const lobes = 5 + Math.floor(rand() * 5);
+
+      const palette = [
+        '#1A5626',
+        '#257430',
+        '#34943B',
+        '#4FB848',
+        '#72CF52',
+      ];
+
+      // Slightly irregular, overlapping foliage lobes.
+      for (let j = 0; j < lobes; j++) {
+        const angle = (j / lobes) * Math.PI * 2 + rand() * 0.5;
+        const distance = crownRadius * (0.2 + rand() * 0.42);
+
+        const rx = cx + Math.cos(angle) * distance;
+        const ry = cy + Math.sin(angle) * distance * 0.65;
+
+        const radius = crownRadius * (0.38 + rand() * 0.34);
+        const tone = palette[Math.floor(rand() * palette.length)];
+
+        const gradient = ctx.createRadialGradient(
+          rx - radius * 0.25,
+          ry - radius * 0.3,
+          radius * 0.05,
+          rx,
+          ry,
+          radius,
+        );
+
+        gradient.addColorStop(0, tone);
+        gradient.addColorStop(0.7, tone);
+        gradient.addColorStop(1, '#193C24');
+
+        ctx.fillStyle = gradient;
+        ctx.beginPath();
+        ctx.ellipse(
+          rx,
+          ry,
+          radius,
+          radius * (0.72 + rand() * 0.2),
+          rand() * 0.4,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+
+      // Fine foliage highlights to break up the silhouette.
+      for (let j = 0; j < 18; j++) {
+        const angle = rand() * Math.PI * 2;
+        const distance = rand() * crownRadius * 0.8;
+
+        const lx = cx + Math.cos(angle) * distance;
+        const ly = cy + Math.sin(angle) * distance * 0.65;
+
+        const leafSize = 1 + rand() * 2;
+
+        ctx.fillStyle =
+          rand() > 0.5
+            ? 'rgba(130, 174, 76, 0.55)'
+            : 'rgba(20, 65, 31, 0.45)';
+
+        ctx.beginPath();
+        ctx.ellipse(
+          lx,
+          ly,
+          leafSize * 1.5,
+          leafSize,
+          angle,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
     }
   }
 
@@ -512,18 +652,35 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
       .replace(
         '#include <dithering_fragment>',
         `
-        // Rich cinema-grade lush meadow tinting + wet riverbank slate + mountain atmospheric scattering
-        vec3 wetSlate = vec3(0.16, 0.23, 0.21);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb * vec3(0.84, 1.38, 0.60), wetSlate, smoothstep(0.18, 0.8, vStreamFactor));
-        float elev = clamp((vTerrWorldPos.y + 4.0) / 24.0, 0.0, 1.0);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.40, 0.56, 0.54), smoothstep(0.55, 0.96, elev));
+        // Rich cinema-grade lush meadow tinting harmonized continuously from foreground into misty forest hills
+        vec3 wetSlate = vec3(0.18, 0.28, 0.25);
+        vec3 brightMeadow = gl_FragColor.rgb * vec3(0.88, 1.28, 0.62);
+        float radFromCenter = length(vTerrWorldPos.xz);
+        float forestFloorMask = smoothstep(38.0, 90.0, radFromCenter);
+        vec3 shadedForestFloor = gl_FragColor.rgb * vec3(0.56, 0.96, 0.44);
+        vec3 baseGround = mix(brightMeadow, shadedForestFloor, forestFloorMask);
+        gl_FragColor.rgb = mix(
+          baseGround,
+          wetSlate,
+          smoothstep(0.18, 0.8, vStreamFactor)
+        );
+        float elev = clamp(
+          (vTerrWorldPos.y + 4.0) / 24.0,
+          0.0,
+          1.0
+        );
+        gl_FragColor.rgb = mix(
+          gl_FragColor.rgb,
+          vec3(0.24, 0.56, 0.42),
+          smoothstep(0.46, 0.96, elev)
+        );
 
         float vDist = length(cameraPosition - vTerrWorldPos);
         vec3 viewDir = normalize(vTerrWorldPos - cameraPosition);
         float sunAlign = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 4.0);
-        vec3 scatterCol = mix(uHorizonColor, uSunScatterColor, sunAlign * 0.75);
+        vec3 scatterCol = mix(uHorizonColor, uSunScatterColor, sunAlign * 0.24);
         float scatter = 1.0 - exp(-0.000038 * vDist * vDist);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, scatterCol, clamp(scatter, 0.0, 0.94));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, scatterCol, clamp(scatter, 0.0, 0.90));
         #include <dithering_fragment>`,
       );
   };
@@ -698,8 +855,8 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
   disposables.push(rockGeo, rockMat);
 
   // 5. High-Detail Botanical Trees (Gnarled PBR Bark Trunks + Layered Leaf-Sprig Foliage Cards)
-  const TREE_COUNT = 24;
-  const SPRIGS_PER_TREE = 40;
+  const TREE_COUNT = 34;
+  const SPRIGS_PER_TREE = 36;
   const TOTAL_SPRIGS = TREE_COUNT * SPRIGS_PER_TREE;
 
   const trunkGeo = createGnarledTreeTrunkGeometry();
@@ -786,14 +943,15 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
     new THREE.Vector3(0.38, 4.35, 1.25),
   ];
 
-  while (placedTrees < TREE_COUNT && guard < 360) {
+  while (placedTrees < TREE_COUNT && guard < 750) {
     guard++;
     const ang = nextRand() * Math.PI * 2;
-    const rad = 34 + nextRand() * 74;
+    const rad = 32 + nextRand() * 52;
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
-    if (tz > -16 && Math.abs(tx) < 26) continue;
-    if (sampleStreamFactor(tx, tz) > 0.25) continue;
+    // Keep the entire foreground camera pan & ±45° orbit corridor completely clear of blocking trees
+    if (tz > -10 && Math.abs(tx) < 56) continue;
+    if (sampleStreamFactor(tx, tz) > 0.28) continue;
 
     const ty = sampleMeadowHeight(tx, tz) - 0.1;
     const ts = 0.85 + nextRand() * 0.7;
@@ -941,7 +1099,8 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
   let bladeGuard = 0;
   while (placedBlades < BLADE_COUNT && bladeGuard < BLADE_COUNT * 2) {
     bladeGuard++;
-    const radius = 2.0 + Math.pow(nextRand(), 0.76) * 68;
+    // Start from 0 so there is zero bare circular hole at the center, extending into distant treeline
+    const radius = Math.pow(nextRand(), 0.56) * 86;
     const angle = nextRand() * Math.PI * 2;
     const gx = Math.cos(angle) * radius;
     const gz = Math.sin(angle) * radius;
@@ -967,6 +1126,125 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
   bladeGeo.setAttribute('aDewSeed', new THREE.InstancedBufferAttribute(aDewSeed, 1));
   disposables.push(bladeGeo, grassMat);
 
+  // 6b. Optimized Single-Draw-Call Distant Forest Canopy Wall (bridges 3D forest to mountain foothills with zero lag)
+  const FOREST_BACKDROP_COUNT = 170;
+  const backdropTex = createForestBackdropTexture();
+  // Wide card with submerged root skirt (-2.5 units below terrain sample) to prevent hillside gaps
+  const backdropGeo = new THREE.PlaneGeometry(26, 15.0);
+  backdropGeo.translate(0, 5.0, 0);
+  const aForestTint = new Float32Array(FOREST_BACKDROP_COUNT);
+
+  const backdropMat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uWindDir: { value: WIND_DIR.clone() },
+      uBackdropMap: { value: backdropTex },
+      uSunDir: { value: SUN_DIR.clone() },
+      uHorizonColor: { value: SCATTER_HORIZON_COLOR.clone() },
+      uSunScatterColor: { value: SCATTER_SUN_COLOR.clone() },
+    },
+    vertexShader: `
+      attribute float aForestTint;
+      uniform float uTime;
+      uniform vec2 uWindDir;
+      varying vec2 vUv;
+      varying float vForestTint;
+      varying vec3 vWorldPos;
+      varying float vDist;
+
+      void main() {
+        vUv = uv;
+        vForestTint = aForestTint;
+        vec4 baseWorld = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float sway = sin(dot(baseWorld.xz, uWindDir) * 0.08 - uTime * 0.7) * 0.16 * smoothstep(0.25, 1.0, uv.y);
+        vec3 pos = position;
+        pos.x += sway;
+        vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
+        vWorldPos = wp.xyz;
+        vec4 mv = viewMatrix * wp;
+        vDist = length(mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uBackdropMap;
+      uniform vec3 uSunDir;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uSunScatterColor;
+      varying vec2 vUv;
+      varying float vForestTint;
+      varying vec3 vWorldPos;
+      varying float vDist;
+
+      void main() {
+        vec4 tex = texture2D(uBackdropMap, vUv);
+        // Smooth horizontal edge feathering prevents straight vertical quad seams
+        float sideFade = smoothstep(0.0, 0.09, vUv.x) * smoothstep(1.0, 0.91, vUv.x);
+        if (tex.a * sideFade < 0.34) discard;
+
+        // Ground-matched forest green gradient + subtle horizon atmospheric scattering
+        float rootAo = mix(0.72, 1.0, smoothstep(0.0, 0.32, vUv.y));
+        vec3 depthTint = mix(vec3(0.56, 0.86, 0.62), vec3(0.96, 1.08, 0.84), vForestTint);
+        vec3 col = tex.rgb * depthTint * rootAo;
+
+        vec3 viewDir = normalize(vWorldPos - cameraPosition);
+        float sunAlign = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 4.0);
+        vec3 scatterCol = mix(uHorizonColor, uSunScatterColor, sunAlign * 0.24);
+        // Stronger atmospheric perspective for distant forest layers.
+        float scatter = 1.0 - exp(-0.00005 * vDist * vDist);
+        float fogAmount = clamp(scatter, 0.0, 0.92);
+        col = mix(col, scatterCol, fogAmount);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  const forestBackdropInstanced = new THREE.InstancedMesh(
+    backdropGeo,
+    backdropMat,
+    FOREST_BACKDROP_COUNT,
+  );
+  forestBackdropInstanced.frustumCulled = false;
+
+  // Stratified panoramic arc (+0.08π to -1.08π) across rear & flanks eliminates all horizon gaps
+  let placedBackdrop = 0;
+  const ringCapacity = Math.ceil(FOREST_BACKDROP_COUNT / 3);
+  for (let i = 0; i < FOREST_BACKDROP_COUNT; i++) {
+    const ring = i % 3;
+    const slotInRing = Math.floor(i / 3);
+    const tArc = (slotInRing + 0.15 + nextRand() * 0.7) / ringCapacity;
+    const ang = 0.08 * Math.PI - tArc * (1.16 * Math.PI);
+    const rad =
+      ring === 0
+        ? 76 + nextRand() * 24
+        : ring === 1
+          ? 106 + nextRand() * 28
+          : 138 + nextRand() * 34;
+    const fx = Math.cos(ang) * rad;
+    const fz = Math.sin(ang) * rad;
+    if (fz > -6 && Math.abs(fx) < 60) continue;
+
+    const fy = sampleMeadowHeight(fx, fz);
+    const yawToCenter = Math.atan2(-fx, -fz) + (nextRand() - 0.5) * 0.35;
+    // More organic variation in tree silhouettes and canopy proportions.
+    const wScale = (0.85 + nextRand() * 0.85) * (1 + ring * 0.18);
+    const hScale = (0.85 + nextRand() * 0.75) * (1 + ring * 0.14);
+    const flipX = nextRand() > 0.5 ? -1 : 1;
+
+    dummy.position.set(fx, fy, fz);
+    dummy.rotation.set(0, yawToCenter, 0);
+    dummy.scale.set(wScale * flipX, hScale, 1);
+    dummy.updateMatrix();
+    forestBackdropInstanced.setMatrixAt(placedBackdrop, dummy.matrix);
+    aForestTint[placedBackdrop] = ring === 0 ? 0.55 + nextRand() * 0.45 : ring === 1 ? 0.25 + nextRand() * 0.45 : nextRand() * 0.35;
+    placedBackdrop++;
+  }
+  forestBackdropInstanced.count = placedBackdrop;
+  forestBackdropInstanced.instanceMatrix.needsUpdate = true;
+  backdropGeo.setAttribute('aForestTint', new THREE.InstancedBufferAttribute(aForestTint, 1));
+  disposables.push(backdropTex, backdropGeo, backdropMat);
+
   const groundAnchor = new THREE.Group();
   groundAnchor.add(
     terrainMesh,
@@ -974,6 +1252,7 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
     rockInstanced,
     trunkInstanced,
     sprigInstanced,
+    forestBackdropInstanced,
     grassInstanced,
   );
   group.add(groundAnchor);
@@ -1056,6 +1335,7 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
       waterMat.uniforms.uTime.value = elapsedSeconds;
       waterMat.uniforms.uCameraPos.value.copy(cameraPos);
       sprigMat.uniforms.uTime.value = elapsedSeconds;
+      backdropMat.uniforms.uTime.value = elapsedSeconds;
       grassMat.uniforms.uTime.value = elapsedSeconds;
       grassMat.uniforms.uCameraPos.value.copy(cameraPos);
 

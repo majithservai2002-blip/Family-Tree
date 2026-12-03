@@ -24,6 +24,7 @@ import { normalizeMobileE164 } from '../services/authService';
 import {
   detectLanguage,
   enrichDraftWithBilingualTranslations,
+  resolveCommittedEnglishWord,
   TRANSLATABLE_FIELDS,
   translateEnglishToTamil,
   translateTamilToEnglish,
@@ -291,6 +292,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [semanticRevision, setSemanticRevision] = useState(0);
   const attemptedSemanticRef = useRef<Set<string>>(new Set());
+  const committedEnPrefixRef = useRef<Record<string, string>>({});
+  const secondParentNameInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
   const canLinkExisting =
     mode.kind === 'add-spouse' ||
@@ -503,33 +506,36 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
     return 'biography';
   }
 
-  const handleTamilBufferTyping = (field: TranslatableField, buffer: string) => {
-    if (!buffer) return;
-    setDraft((prev) => {
-      const currentTa = prev.translations?.[field]?.ta ?? '';
-      const baseEn = translateTamilToEnglish(currentTa, mapFieldToContext(field));
-      const formattedWord =
-        field === 'name' ? buffer.charAt(0).toUpperCase() + buffer.slice(1) : buffer;
-      const combinedEn = baseEn ? `${baseEn} ${formattedWord}`.trim() : formattedWord;
-      return withDualFieldUpdate(prev, field, 'en', combinedEn);
-    });
+  const handleTamilBufferTyping = (
+    field: TranslatableField,
+    buffer: string,
+    prevBuffer = '',
+  ) => {
+    const currentTa = getDualValue(draft, field, 'ta');
+    const currentEn = getDualValue(draft, field, 'en');
+    if (prevBuffer === '' && buffer.length > 0) {
+      committedEnPrefixRef.current[field] = currentTa.trim() ? currentEn.trim() : '';
+    }
+    const baseEn = committedEnPrefixRef.current[field] ?? '';
+    const formattedWord =
+      field === 'name' && /^[a-z]/.test(buffer)
+        ? buffer.charAt(0).toUpperCase() + buffer.slice(1)
+        : buffer;
+    const nextEn = buffer
+      ? baseEn
+        ? `${baseEn} ${formattedWord}`.trim()
+        : formattedWord
+      : baseEn;
+    setDraft((prev) => withDualFieldUpdate(prev, field, 'en', nextEn));
   };
 
   const handleTamilCommit = (field: TranslatableField, taWord: string, latinWord: string) => {
-    setDraft((prev) => {
-      const ctx = mapFieldToContext(field);
-      const enResolved =
-        translateTamilToEnglish(taWord, ctx) ||
-        (field === 'name' ? latinWord.charAt(0).toUpperCase() + latinWord.slice(1) : latinWord);
-      const currentEn = prev.translations?.[field]?.en ?? '';
-      let nextEn = enResolved;
-      if (currentEn.trim()) {
-        const tokens = currentEn.trim().split(/\s+/);
-        tokens[tokens.length - 1] = enResolved;
-        nextEn = tokens.join(' ');
-      }
-      return withDualFieldUpdate(prev, field, 'en', nextEn);
-    });
+    const ctx = mapFieldToContext(field);
+    const enResolved = resolveCommittedEnglishWord(taWord, latinWord, ctx);
+    const baseEn = committedEnPrefixRef.current[field] ?? '';
+    const nextEn = baseEn ? `${baseEn} ${enResolved}`.trim() : enResolved;
+    committedEnPrefixRef.current[field] = nextEn;
+    setDraft((prev) => withDualFieldUpdate(prev, field, 'en', nextEn));
   };
 
   const handleAcceptCompanionField = (field: TranslatableField, taText: string) => {
@@ -541,82 +547,100 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
     setDraft((prev) => withDualFieldUpdate(prev, field, 'ta', taText));
   };
 
-  const handleManualTamilUpdate = (field: TranslatableField, val: string) => {
+  const handleManualTamilUpdate = (
+    field: TranslatableField,
+    val: string,
+    meta?: { fromLatinCommit?: boolean },
+  ) => {
     setManualTamilFields((prev) => {
       const next = new Set(prev);
       if (val.trim()) next.add(field);
       else next.delete(field);
       return next;
     });
+    const ctx = mapFieldToContext(field);
+    const reflectedEn =
+      !meta?.fromLatinCommit && val.trim() ? translateTamilToEnglish(val, ctx) : '';
+    if (!meta?.fromLatinCommit) {
+      if (val.trim() && reflectedEn) {
+        committedEnPrefixRef.current[field] = reflectedEn;
+      } else if (!val.trim()) {
+        committedEnPrefixRef.current[field] = '';
+      }
+    }
     setDraft((prev) => {
       let next = withDualFieldUpdate(prev, field, 'ta', val);
-      if (val.trim()) {
-        const ctx = mapFieldToContext(field);
-        const reflectedEn = translateTamilToEnglish(val, ctx);
-        if (reflectedEn) {
-          next = withDualFieldUpdate(next, field, 'en', reflectedEn);
-        }
+      if (!meta?.fromLatinCommit && reflectedEn) {
+        next = withDualFieldUpdate(next, field, 'en', reflectedEn);
       }
       return next;
     });
   };
 
   const handleEnglishUpdate = (field: TranslatableField, val: string) => {
+    committedEnPrefixRef.current[field] = val.trim();
+    const ctx = mapFieldToContext(field);
+    const translatedTa = val.trim() ? translateEnglishToTamil(val, ctx) : '';
     setDraft((prev) => {
       let next = withDualFieldUpdate(prev, field, 'en', val);
-      if (val.trim()) {
-        const ctx = mapFieldToContext(field);
-        const translatedTa = translateEnglishToTamil(val, ctx);
-        if (translatedTa && !manualTamilFields.has(field)) {
-          next = withDualFieldUpdate(next, field, 'ta', translatedTa);
-        }
+      if (translatedTa && !manualTamilFields.has(field)) {
+        next = withDualFieldUpdate(next, field, 'ta', translatedTa);
       }
       return next;
     });
   };
 
-  const handleSecondParentTamilBufferTyping = (buffer: string) => {
-    if (!buffer) return;
-    setSecondParentDraft((prev) => {
-      const currentTa = prev.translations?.name?.ta ?? '';
-      const baseEn = translateTamilToEnglish(currentTa, 'name');
-      const formattedWord = buffer.charAt(0).toUpperCase() + buffer.slice(1);
-      const combinedEn = baseEn ? `${baseEn} ${formattedWord}`.trim() : formattedWord;
-      return withDualFieldUpdate(prev, 'name', 'en', combinedEn);
-    });
+  const handleSecondParentTamilBufferTyping = (buffer: string, prevBuffer = '') => {
+    const currentTa = getDualValue(secondParentDraft, 'name', 'ta');
+    const currentEn = getDualValue(secondParentDraft, 'name', 'en');
+    if (prevBuffer === '' && buffer.length > 0) {
+      committedEnPrefixRef.current.secondParentName = currentTa.trim() ? currentEn.trim() : '';
+    }
+    const baseEn = committedEnPrefixRef.current.secondParentName ?? '';
+    const formattedWord = /^[a-z]/.test(buffer)
+      ? buffer.charAt(0).toUpperCase() + buffer.slice(1)
+      : buffer;
+    const nextEn = buffer
+      ? baseEn
+        ? `${baseEn} ${formattedWord}`.trim()
+        : formattedWord
+      : baseEn;
+    setSecondParentDraft((prev) => withDualFieldUpdate(prev, 'name', 'en', nextEn));
   };
 
   const handleSecondParentTamilCommit = (taWord: string, latinWord: string) => {
-    setSecondParentDraft((prev) => {
-      const enResolved =
-        translateTamilToEnglish(taWord, 'name') ||
-        (latinWord.charAt(0).toUpperCase() + latinWord.slice(1));
-      const currentEn = prev.translations?.name?.en ?? '';
-      let nextEn = enResolved;
-      if (currentEn.trim()) {
-        const tokens = currentEn.trim().split(/\s+/);
-        tokens[tokens.length - 1] = enResolved;
-        nextEn = tokens.join(' ');
-      }
-      return withDualFieldUpdate(prev, 'name', 'en', nextEn);
-    });
+    const enResolved = resolveCommittedEnglishWord(taWord, latinWord, 'name');
+    const baseEn = committedEnPrefixRef.current.secondParentName ?? '';
+    const nextEn = baseEn ? `${baseEn} ${enResolved}`.trim() : enResolved;
+    committedEnPrefixRef.current.secondParentName = nextEn;
+    setSecondParentDraft((prev) => withDualFieldUpdate(prev, 'name', 'en', nextEn));
   };
 
-  const handleSecondParentTamilUpdate = (val: string) => {
+  const handleSecondParentTamilUpdate = (
+    val: string,
+    meta?: { fromLatinCommit?: boolean },
+  ) => {
     setManualSecondParentTa(Boolean(val.trim()));
+    const reflectedEn =
+      !meta?.fromLatinCommit && val.trim() ? translateTamilToEnglish(val, 'name') : '';
+    if (!meta?.fromLatinCommit) {
+      if (val.trim() && reflectedEn) {
+        committedEnPrefixRef.current.secondParentName = reflectedEn;
+      } else if (!val.trim()) {
+        committedEnPrefixRef.current.secondParentName = '';
+      }
+    }
     setSecondParentDraft((prev) => {
       let next = withDualFieldUpdate(prev, 'name', 'ta', val);
-      if (val.trim()) {
-        const reflectedEn = translateTamilToEnglish(val, 'name');
-        if (reflectedEn) {
-          next = withDualFieldUpdate(next, 'name', 'en', reflectedEn);
-        }
+      if (!meta?.fromLatinCommit && reflectedEn) {
+        next = withDualFieldUpdate(next, 'name', 'en', reflectedEn);
       }
       return next;
     });
   };
 
   const handleSecondParentEnglishUpdate = (val: string) => {
+    committedEnPrefixRef.current.secondParentName = val.trim();
     setSecondParentDraft((prev) => {
       let next = withDualFieldUpdate(prev, 'name', 'en', val);
       if (val.trim()) {
@@ -629,34 +653,49 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
     });
   };
 
-  const handleUnionLocBufferTyping = (buffer: string) => {
-    if (!buffer) return;
-    const baseEn = translateTamilToEnglish(unionLocationTa, 'location');
+  const handleUnionLocBufferTyping = (buffer: string, prevBuffer = '') => {
+    if (prevBuffer === '' && buffer.length > 0) {
+      committedEnPrefixRef.current.unionLocation = unionLocationTa.trim()
+        ? unionLocationEn.trim()
+        : '';
+    }
+    const baseEn = committedEnPrefixRef.current.unionLocation ?? '';
+    if (!buffer) {
+      setUnionLocationEn(baseEn);
+      return;
+    }
     const combinedEn = baseEn ? `${baseEn} ${buffer}`.trim() : buffer;
     setUnionLocationEn(combinedEn);
   };
 
   const handleUnionLocCommit = (taWord: string, latinWord: string) => {
-    const enResolved = translateTamilToEnglish(taWord, 'location') || latinWord;
-    let nextEn = enResolved;
-    if (unionLocationEn.trim()) {
-      const tokens = unionLocationEn.trim().split(/\s+/);
-      tokens[tokens.length - 1] = enResolved;
-      nextEn = tokens.join(' ');
-    }
+    const enResolved = resolveCommittedEnglishWord(taWord, latinWord, 'location');
+    const baseEn = committedEnPrefixRef.current.unionLocation ?? '';
+    const nextEn = baseEn ? `${baseEn} ${enResolved}`.trim() : enResolved;
+    committedEnPrefixRef.current.unionLocation = nextEn;
     setUnionLocationEn(nextEn);
   };
 
-  const handleUnionLocTamilUpdate = (val: string) => {
+  const handleUnionLocTamilUpdate = (
+    val: string,
+    meta?: { fromLatinCommit?: boolean },
+  ) => {
     setManualUnionLocTa(Boolean(val.trim()));
     setUnionLocationTa(val);
+    if (meta?.fromLatinCommit) return;
     if (val.trim()) {
       const reflected = translateTamilToEnglish(val, 'location');
-      if (reflected) setUnionLocationEn(reflected);
+      if (reflected) {
+        committedEnPrefixRef.current.unionLocation = reflected;
+        setUnionLocationEn(reflected);
+      }
+    } else {
+      committedEnPrefixRef.current.unionLocation = '';
     }
   };
 
   const handleUnionLocEnglishUpdate = (val: string) => {
+    committedEnPrefixRef.current.unionLocation = val.trim();
     setUnionLocationEn(val);
     if (val.trim() && !manualUnionLocTa) {
       const translated = translateEnglishToTamil(val, 'location');
@@ -909,7 +948,25 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                 <div className="bilingual-pair-box">
                   <div className="section-header-row">
                     <span className="section-label">{t.unifiedNameLabel}</span>
-                    <span className="tamil-primary-pill">{t.tamilPrimaryBadge} · {t.spacebarCommitHint}</span>
+                    <div className="editor-header-actions">
+                      {mode.kind === 'add-parents' && !alreadyHasOneParent && (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          data-testid="quick-jump-parent2-btn"
+                          className="btn-sync-pill"
+                          onClick={() => {
+                            setIncludeSecondParent(true);
+                            requestAnimationFrame(() => {
+                              secondParentNameInputRef.current?.focus();
+                            });
+                          }}
+                        >
+                          {lang === 'ta' ? '↓ இரண்டாம் பெற்றோர் பெயர்' : '↓ Fill Second Parent'}
+                        </button>
+                      )}
+                      <span className="tamil-primary-pill">{t.tamilPrimaryBadge} · {t.spacebarCommitHint}</span>
+                    </div>
                   </div>
                   <div className="field-row field-row--2">
                     <label className="field">
@@ -921,8 +978,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         value={getDualValue(draft, 'name', 'ta')}
                         placeholder={t.nameTamilPlaceholder}
                         invalid={Boolean(linguisticErrors.name)}
-                        onChange={(val) => handleManualTamilUpdate('name', val)}
-                        onLatinBufferChange={(buf) => handleTamilBufferTyping('name', buf)}
+                        onChange={(val, meta) => handleManualTamilUpdate('name', val, meta)}
+                        onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('name', buf, prev)}
                         onCommitWithLatin={(ta, en) => handleTamilCommit('name', ta, en)}
                         autoFocus
                       />
@@ -948,6 +1005,105 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                     handleAcceptCompanionField('name', s),
                   )}
                 </div>
+
+                {/* Elevated Second Parent Quick-Pair (immediately after First Parent Name when adding parents) */}
+                {mode.kind === 'add-parents' && !alreadyHasOneParent && (
+                  <div className="subpanel-box">
+                    <div className="section-header-row">
+                      <span className="section-label">{t.secondParentNameLabel}</span>
+                      <label className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          tabIndex={-1}
+                          checked={includeSecondParent}
+                          onChange={(e) => setIncludeSecondParent(e.target.checked)}
+                        />
+                        <span>{t.includeSecondParent}</span>
+                      </label>
+                    </div>
+
+                    {includeSecondParent && (
+                      <div className="subpanel-fields">
+                        <div className="field-row field-row--2">
+                          <label className="field">
+                            <span>{t.nameTamilLabel}</span>
+                            <TransliteratedInput
+                              dataTestId="input-parent2-name-ta"
+                              translitMode="inline-replace"
+                              fieldContext="name"
+                              inputElRef={secondParentNameInputRef}
+                              value={getDualValue(secondParentDraft, 'name', 'ta')}
+                              placeholder={t.nameTamilPlaceholder}
+                              invalid={Boolean(linguisticErrors.secondParentName)}
+                              onChange={handleSecondParentTamilUpdate}
+                              onLatinBufferChange={handleSecondParentTamilBufferTyping}
+                              onCommitWithLatin={handleSecondParentTamilCommit}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>{t.nameEnglishLabel}</span>
+                            <TransliteratedInput
+                              dataTestId="input-parent2-name-en"
+                              translitMode="companion-suggest"
+                              fieldContext="name"
+                              value={getDualValue(secondParentDraft, 'name', 'en')}
+                              placeholder={t.nameEnglishPlaceholder}
+                              invalid={Boolean(linguisticErrors.secondParentName)}
+                              companionLocked={manualSecondParentTa}
+                              onAcceptCompanion={(taText) => {
+                                setManualSecondParentTa(false);
+                                setSecondParentDraft((prev) =>
+                                  withDualFieldUpdate(prev, 'name', 'ta', taText),
+                                );
+                              }}
+                              onChange={handleSecondParentEnglishUpdate}
+                            />
+                          </label>
+                        </div>
+                        {renderLinguisticError('secondParentName', 'parent2-name', (s) => {
+                          setManualSecondParentTa(false);
+                          setSecondParentDraft((prev) =>
+                            withDualFieldUpdate(prev, 'name', 'ta', s),
+                          );
+                        })}
+                        <div className="field-row field-row--2">
+                          <label className="field">
+                            <span>{t.genderLabel}</span>
+                            <select
+                              value={secondParentDraft.gender}
+                              onChange={(e) =>
+                                setSecondParentDraft({
+                                  ...secondParentDraft,
+                                  gender: e.target.value as GenderCode,
+                                })
+                              }
+                            >
+                              <option value="unspecified">{t.genderUnspecified}</option>
+                              <option value="female">{t.genderFemale}</option>
+                              <option value="male">{t.genderMale}</option>
+                              <option value="nonbinary">{t.genderNonbinary}</option>
+                            </select>
+                          </label>
+                          <label className="field">
+                            <span>{t.birthYearLabel}</span>
+                            <input
+                              type="number"
+                              value={secondParentDraft.birthYear ?? ''}
+                              onChange={(e) =>
+                                setSecondParentDraft({
+                                  ...secondParentDraft,
+                                  birthYear: e.target.value
+                                    ? Number(e.target.value)
+                                    : undefined,
+                                })
+                              }
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Gender + Dates */}
                 <div className="field-row field-row--3">
@@ -1017,8 +1173,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         value={getDualValue(draft, 'birthPlace', 'ta')}
                         placeholder="மதுரை, தமிழ்நாடு"
                         invalid={Boolean(linguisticErrors.birthPlace)}
-                        onChange={(val) => handleManualTamilUpdate('birthPlace', val)}
-                        onLatinBufferChange={(buf) => handleTamilBufferTyping('birthPlace', buf)}
+                        onChange={(val, meta) => handleManualTamilUpdate('birthPlace', val, meta)}
+                        onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('birthPlace', buf, prev)}
                         onCommitWithLatin={(ta, en) => handleTamilCommit('birthPlace', ta, en)}
                       />
                     </label>
@@ -1057,8 +1213,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         value={getDualValue(draft, 'occupation', 'ta')}
                         placeholder={t.occupationTamilPlaceholder}
                         invalid={Boolean(linguisticErrors.occupation)}
-                        onChange={(val) => handleManualTamilUpdate('occupation', val)}
-                        onLatinBufferChange={(buf) => handleTamilBufferTyping('occupation', buf)}
+                        onChange={(val, meta) => handleManualTamilUpdate('occupation', val, meta)}
+                        onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('occupation', buf, prev)}
                         onCommitWithLatin={(ta, en) => handleTamilCommit('occupation', ta, en)}
                       />
                     </label>
@@ -1175,8 +1331,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                           value={getDualValue(draft, 'restingPlace', 'ta')}
                           placeholder="விருப்பம்"
                           invalid={Boolean(linguisticErrors.restingPlace)}
-                          onChange={(val) => handleManualTamilUpdate('restingPlace', val)}
-                          onLatinBufferChange={(buf) => handleTamilBufferTyping('restingPlace', buf)}
+                          onChange={(val, meta) => handleManualTamilUpdate('restingPlace', val, meta)}
+                          onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('restingPlace', buf, prev)}
                           onCommitWithLatin={(ta, en) => handleTamilCommit('restingPlace', ta, en)}
                         />
                       </label>
@@ -1217,8 +1373,8 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         value={getDualValue(draft, 'biography', 'ta')}
                         placeholder={t.biographyTamilPlaceholder}
                         invalid={Boolean(linguisticErrors.biography)}
-                        onChange={(val) => handleManualTamilUpdate('biography', val)}
-                        onLatinBufferChange={(buf) => handleTamilBufferTyping('biography', buf)}
+                        onChange={(val, meta) => handleManualTamilUpdate('biography', val, meta)}
+                        onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('biography', buf, prev)}
                         onCommitWithLatin={(ta, en) => handleTamilCommit('biography', ta, en)}
                       />
                     </label>
@@ -1300,99 +1456,6 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         />
                       </label>
                     </div>
-                  </div>
-                )}
-
-                {mode.kind === 'add-parents' && !alreadyHasOneParent && (
-                  <div className="subpanel-box">
-                    <label className="checkbox-label">
-                      <input
-                        type="checkbox"
-                        checked={includeSecondParent}
-                        onChange={(e) => setIncludeSecondParent(e.target.checked)}
-                      />
-                      <span>{t.includeSecondParent}</span>
-                    </label>
-
-                    {includeSecondParent && (
-                      <div className="subpanel-fields">
-                        <div className="field-row field-row--2">
-                          <label className="field">
-                            <span>{t.nameTamilLabel}</span>
-                            <TransliteratedInput
-                              dataTestId="input-parent2-name-ta"
-                              translitMode="inline-replace"
-                              fieldContext="name"
-                              value={getDualValue(secondParentDraft, 'name', 'ta')}
-                              placeholder={t.nameTamilPlaceholder}
-                              invalid={Boolean(linguisticErrors.secondParentName)}
-                              onChange={handleSecondParentTamilUpdate}
-                              onLatinBufferChange={handleSecondParentTamilBufferTyping}
-                              onCommitWithLatin={handleSecondParentTamilCommit}
-                            />
-                          </label>
-                          <label className="field">
-                            <span>{t.nameEnglishLabel}</span>
-                            <TransliteratedInput
-                              dataTestId="input-parent2-name-en"
-                              translitMode="companion-suggest"
-                              fieldContext="name"
-                              value={getDualValue(secondParentDraft, 'name', 'en')}
-                              placeholder={t.nameEnglishPlaceholder}
-                              invalid={Boolean(linguisticErrors.secondParentName)}
-                              companionLocked={manualSecondParentTa}
-                              onAcceptCompanion={(taText) => {
-                                setManualSecondParentTa(false);
-                                setSecondParentDraft((prev) =>
-                                  withDualFieldUpdate(prev, 'name', 'ta', taText),
-                                );
-                              }}
-                              onChange={handleSecondParentEnglishUpdate}
-                            />
-                          </label>
-                        </div>
-                        {renderLinguisticError('secondParentName', 'parent2-name', (s) => {
-                          setManualSecondParentTa(false);
-                          setSecondParentDraft((prev) =>
-                            withDualFieldUpdate(prev, 'name', 'ta', s),
-                          );
-                        })}
-                        <div className="field-row field-row--2">
-                          <label className="field">
-                            <span>{t.genderLabel}</span>
-                            <select
-                              value={secondParentDraft.gender}
-                              onChange={(e) =>
-                                setSecondParentDraft({
-                                  ...secondParentDraft,
-                                  gender: e.target.value as GenderCode,
-                                })
-                              }
-                            >
-                              <option value="unspecified">{t.genderUnspecified}</option>
-                              <option value="female">{t.genderFemale}</option>
-                              <option value="male">{t.genderMale}</option>
-                              <option value="nonbinary">{t.genderNonbinary}</option>
-                            </select>
-                          </label>
-                          <label className="field">
-                            <span>{t.birthYearLabel}</span>
-                            <input
-                              type="number"
-                              value={secondParentDraft.birthYear ?? ''}
-                              onChange={(e) =>
-                                setSecondParentDraft({
-                                  ...secondParentDraft,
-                                  birthYear: e.target.value
-                                    ? Number(e.target.value)
-                                    : undefined,
-                                })
-                              }
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 )}
 
@@ -1534,10 +1597,9 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         value={unionLocationTa}
                         placeholder="விருப்பம்"
                         invalid={Boolean(linguisticErrors.unionLocation)}
-                        onChange={(val) => {
-                          setManualUnionLocTa(Boolean(val.trim()));
-                          setUnionLocationTa(val);
-                        }}
+                        onChange={handleUnionLocTamilUpdate}
+                        onLatinBufferChange={handleUnionLocBufferTyping}
+                        onCommitWithLatin={handleUnionLocCommit}
                       />
                     </label>
                     <label className="field">
@@ -1554,7 +1616,7 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                           setManualUnionLocTa(false);
                           setUnionLocationTa(taText);
                         }}
-                        onChange={(val) => setUnionLocationEn(val)}
+                        onChange={handleUnionLocEnglishUpdate}
                       />
                     </label>
                   </div>

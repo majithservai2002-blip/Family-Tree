@@ -335,9 +335,9 @@ interface UnionVisual {
   isActiveLineage: boolean;
 }
 
-// Cinematic locked straight-on perspective (6° subtle highlight tilt, flat front-facing alignment)
+// Cinematic locked straight-on perspective (6° subtle highlight tilt when zoomed in)
 const CINEMATIC_TILT_RAD = THREE.MathUtils.degToRad(6);
-const CINEMATIC_MIN_DISTANCE = 10.5;
+const CINEMATIC_MIN_DISTANCE = 9.0;
 const CINEMATIC_MAX_DISTANCE = 32.0;
 
 // Subtle natural 3D perspective depth on straight-on reset + strictly constrained ±45° orbit controls
@@ -554,6 +554,7 @@ export class HeirloomScene {
   private readonly offsetTmp = new THREE.Vector3();
   private lastHudEmitMs = 0;
   private lastHudSig = '';
+  private lastAppliedNavMode: 'overview' | 'branch' | null = null;
 
   private pointerDownClient = { x: 0, y: 0 };
   private rafId = 0;
@@ -580,7 +581,8 @@ export class HeirloomScene {
       powerPreference: 'high-performance',
       alpha: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    // Render crisp full-resolution Retina/HiDPI pixels up to 2x so tree portraits and nameplates stay tack-sharp
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -604,26 +606,13 @@ export class HeirloomScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.068;
+    this.controls.rotateSpeed = 0.52;
     this.controls.enableZoom = false;
     this.controls.enablePan = true;
     this.controls.screenSpacePanning = true;
     this.controls.panSpeed = 1.05;
     this.controls.minDistance = CINEMATIC_MIN_DISTANCE;
     this.controls.maxDistance = CINEMATIC_MAX_DISTANCE;
-    this.controls.enableRotate = false;
-    this.controls.minAzimuthAngle = 0;
-    this.controls.maxAzimuthAngle = 0;
-    this.controls.minPolarAngle = Math.PI / 2 - CINEMATIC_TILT_RAD;
-    this.controls.maxPolarAngle = Math.PI / 2 - CINEMATIC_TILT_RAD;
-    this.controls.mouseButtons = {
-      LEFT: THREE.MOUSE.PAN,
-      MIDDLE: THREE.MOUSE.PAN,
-      RIGHT: THREE.MOUSE.PAN,
-    };
-    this.controls.touches = {
-      ONE: THREE.TOUCH.PAN,
-      TWO: THREE.TOUCH.DOLLY_PAN,
-    };
     this.applyNavigationLimitsForDistance(this.camera.position.distanceTo(this.controls.target));
 
     this.controls.addEventListener('start', () => {
@@ -800,9 +789,9 @@ export class HeirloomScene {
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const fitH = (dy + 2.8) / (2 * Math.tan(fovRad / 2));
     const fitW = (dx + 3.8) / (2 * Math.tan(fovRad / 2) * Math.max(0.65, this.camera.aspect));
-    const overviewDist = THREE.MathUtils.clamp(Math.max(fitH, fitW) * 1.04, 14, 30);
+    const overviewDist = THREE.MathUtils.clamp(Math.max(16.6, Math.max(fitH, fitW) * 1.05), 16.6, 30);
     this.overviewBaselineDist = overviewDist;
-    this.controls.maxDistance = Math.min(30, overviewDist * 1.15);
+    this.controls.maxDistance = Math.min(34, Math.max(22, overviewDist * 1.08));
     this.controls.minDistance = CINEMATIC_MIN_DISTANCE;
 
     const hasFocus = Boolean(focusedPersonId && layout.nodes[focusedPersonId]);
@@ -989,6 +978,7 @@ export class HeirloomScene {
       metalness: 0.08,
       transparent: true,
       opacity: 0,
+      fog: false,
     });
     const backingMesh = new THREE.Mesh(this.backingGeo, backingMat);
     backingMesh.position.z = -0.045;
@@ -1003,6 +993,7 @@ export class HeirloomScene {
       emissiveIntensity: 0.06,
       transparent: true,
       opacity: 0,
+      fog: false,
     });
     const bezelMesh = new THREE.Mesh(this.bezelGeo, bezelMat);
     bezelMesh.position.set(0, 0.05, 0.036);
@@ -1015,6 +1006,7 @@ export class HeirloomScene {
       metalness: 0.04,
       transparent: true,
       opacity: 0,
+      fog: false,
     });
     const matBoardMesh = new THREE.Mesh(this.matBoardGeo, matBoardMat);
     matBoardMesh.position.set(0, 0.05, 0.014);
@@ -1026,6 +1018,7 @@ export class HeirloomScene {
       transparent: true,
       opacity: 0,
       toneMapped: false,
+      fog: false,
     });
     const portraitMesh = new THREE.Mesh(this.portraitPlaneGeo, portraitMat);
     portraitMesh.position.set(0, 0.05, 0.022);
@@ -1036,6 +1029,8 @@ export class HeirloomScene {
       transparent: true,
       opacity: 0,
       depthWrite: false,
+      toneMapped: false,
+      fog: false,
     });
     const nameplateMesh = new THREE.Mesh(this.nameplatePlaneGeo, nameplateMat);
     nameplateMesh.position.set(0, -1.56, 0.04);
@@ -1127,6 +1122,7 @@ export class HeirloomScene {
           metalness: 0.82,
           transparent: true,
           opacity: 0,
+          fog: false,
         });
       }
 
@@ -1186,6 +1182,7 @@ export class HeirloomScene {
             emissiveIntensity: 0.25,
             transparent: true,
             opacity: 0,
+            fog: false,
           });
         }
         if (!uVisual.claspMesh) {
@@ -1258,6 +1255,7 @@ export class HeirloomScene {
           metalness: 0.78,
           transparent: true,
           opacity: 0,
+          fog: false,
         });
         const mesh = new THREE.Mesh(tubeGeo, mat);
         mesh.userData = {
@@ -1284,26 +1282,62 @@ export class HeirloomScene {
   }
 
   /**
-   * Enforces cinematic locked alignment: straight-on front-facing view (0° azimuth, subtle fixed tilt)
-   * with full pan/zoom freedom, completely disabling 3D rotational disorientation and world tilting.
+   * Enforces constrained ±45° orbit controls with progressive edge friction in full zoom-out overview,
+   * while smoothly locking to straight-on 2D panning when zoomed in to read individual profiles.
    */
   private applyNavigationLimitsForDistance(dist: number): void {
-    void dist;
-    this.controls.enableRotate = false;
-    this.controls.minAzimuthAngle = 0;
-    this.controls.maxAzimuthAngle = 0;
-    this.controls.minPolarAngle = Math.PI / 2 - CINEMATIC_TILT_RAD;
-    this.controls.maxPolarAngle = Math.PI / 2 - CINEMATIC_TILT_RAD;
+    const limits = computeCameraLimitsForDistance(
+      dist,
+      this.flatPanEngaged,
+      this.getEffectiveOverviewThreshold(),
+    );
+    this.controls.enableRotate = limits.rotationEnabled;
 
-    this.controls.mouseButtons = {
-      LEFT: THREE.MOUSE.PAN,
-      MIDDLE: THREE.MOUSE.PAN,
-      RIGHT: THREE.MOUSE.PAN,
-    };
-    this.controls.touches = {
-      ONE: THREE.TOUCH.PAN,
-      TWO: THREE.TOUCH.DOLLY_PAN,
-    };
+    if (limits.rotationEnabled) {
+      this.controls.minAzimuthAngle = -limits.maxAzimuth;
+      this.controls.maxAzimuthAngle = limits.maxAzimuth;
+      this.controls.minPolarAngle = limits.minPolar;
+      this.controls.maxPolarAngle = limits.maxPolar - THREE.MathUtils.degToRad(2);
+
+      // Progressive edge friction: slows rotation smoothly approaching ±45° boundaries (never 360°)
+      this.offsetTmp.copy(this.camera.position).sub(this.controls.target);
+      this.sphericalTmp.setFromVector3(this.offsetTmp);
+      const azRatio = Math.abs(this.sphericalTmp.theta) / MAX_ORBIT_AZIMUTH_RAD;
+      const elRatio = Math.max(0, (Math.PI / 2 - this.sphericalTmp.phi) / MAX_ORBIT_ELEVATION_RAD);
+      const boundaryRatio = Math.min(1, Math.max(azRatio, elRatio));
+      const cushionT = Math.max(0, (boundaryRatio - 0.6) / 0.4);
+      this.controls.rotateSpeed = 0.54 * (1 - 0.78 * cushionT * cushionT);
+    } else {
+      this.controls.minAzimuthAngle = 0;
+      this.controls.maxAzimuthAngle = 0;
+      this.controls.minPolarAngle = Math.PI / 2 - CINEMATIC_TILT_RAD;
+      this.controls.maxPolarAngle = Math.PI / 2 - CINEMATIC_TILT_RAD;
+    }
+
+    if (this.lastAppliedNavMode !== limits.mode) {
+      this.lastAppliedNavMode = limits.mode;
+      if (limits.mode === 'overview') {
+        this.controls.mouseButtons = {
+          LEFT: THREE.MOUSE.ROTATE,
+          MIDDLE: THREE.MOUSE.PAN,
+          RIGHT: THREE.MOUSE.PAN,
+        };
+        this.controls.touches = {
+          ONE: THREE.TOUCH.ROTATE,
+          TWO: THREE.TOUCH.DOLLY_PAN,
+        };
+      } else {
+        this.controls.mouseButtons = {
+          LEFT: THREE.MOUSE.PAN,
+          MIDDLE: THREE.MOUSE.PAN,
+          RIGHT: THREE.MOUSE.PAN,
+        };
+        this.controls.touches = {
+          ONE: THREE.TOUCH.PAN,
+          TWO: THREE.TOUCH.DOLLY_PAN,
+        };
+      }
+    }
   }
 
   public getCameraState(): CameraHudState {
@@ -1422,11 +1456,11 @@ export class HeirloomScene {
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const isMobileStacked = (this.container.clientWidth || window.innerWidth) <= 768;
 
-    // Cinematic snug framing: tree fills ~75% of viewport
+    // Framing: tree fills ~75% of viewport; overview threshold tracks 94% of this distance so zooming in immediately engages Pan Only
     const fitH = (dy + 2.8) / (2 * Math.tan(fovRad / 2));
     const fitW = (dx + 3.8) / (2 * Math.tan(fovRad / 2) * Math.max(0.65, this.camera.aspect));
     const dist = THREE.MathUtils.clamp(
-      Math.max(fitH, fitW) * 1.04,
+      Math.max(16.6, Math.max(fitH, fitW) * 1.05),
       this.controls.minDistance,
       this.controls.maxDistance,
     );
@@ -1435,11 +1469,11 @@ export class HeirloomScene {
       this.drawerOpen && !isMobileStacked ? Math.min(2.8, dist * 0.10) : 0;
 
     const target = new THREE.Vector3(center.x + drawerShiftX, center.y - 0.1, center.z);
-    // Subtle cinematic elevation centered straight-on horizontally
+    // Subtle 12° natural 3D perspective elevation centered straight-on horizontally
     const endPos = new THREE.Vector3(
       target.x,
-      target.y + Math.sin(CINEMATIC_TILT_RAD) * dist,
-      target.z + Math.cos(CINEMATIC_TILT_RAD) * dist,
+      target.y + Math.sin(DEFAULT_PERSPECTIVE_TILT_RAD) * dist,
+      target.z + Math.cos(DEFAULT_PERSPECTIVE_TILT_RAD) * dist,
     );
     this.startCameraFlight(endPos, target, 0.65);
   }
@@ -1727,10 +1761,9 @@ export class HeirloomScene {
   }
 
   /**
-   * Cinematic Locked Navigation Constraints:
-   * 1. Vertical scrolling moves up and down strictly along the tree generations (stopping at top and bottom).
-   * 2. Horizontal scrolling is tightly bounded to the family tree branches, never exposing empty background sides.
-   * 3. Camera is locked front-facing straight-on with subtle cinematic highlights and zero 3D orbit tilt disorientation.
+   * Roam-Aware Environment Constraints with Edge Friction:
+   * Preserves the user's ±45° overview orbit angle while keeping panning smoothly bounded within
+   * the tree plaza & forest perimeter (never leaving blank space or exposing world edges).
    */
   private clampCameraAboveTerrain(): void {
     const layout = this.currentLayout;
@@ -1738,26 +1771,38 @@ export class HeirloomScene {
 
     const { minX, maxX, minY, maxY } = layout.bounds;
     const isMobileStacked = (this.container.clientWidth || window.innerWidth) <= 768;
-    const dist = this.camera.position.distanceTo(this.controls.target);
+    const floorBaseY = this.targetFloorY;
+
+    // Preserve current relative orbit offset so ±45° rotation angle is never destroyed during clamping
+    this.offsetTmp.copy(this.camera.position).sub(this.controls.target);
+    const dist = Math.max(0.1, this.offsetTmp.length());
     const drawerShiftX =
       this.drawerOpen && !isMobileStacked ? Math.min(2.8, dist * 0.10) : 0;
 
-    // Vertical clamping: allows smooth scrolling through all tree generations with a natural margin
-    const minTargetY = minY - 2.2;
-    const maxTargetY = maxY + 2.2;
-
-    if (this.controls.target.y <= minTargetY) {
-      this.controls.target.y = minTargetY;
-      if (this.panMomentum.y < 0) this.panMomentum.y = 0;
-    } else if (this.controls.target.y >= maxTargetY) {
-      this.controls.target.y = maxTargetY;
-      if (this.panMomentum.y > 0) this.panMomentum.y = 0;
-    }
-
-    // Horizontal clamping: left/right stays comfortably bounded to the tree branches
-    const paddingX = Math.max(2.8, (maxX - minX) * 0.22);
+    // Roomy vertical & horizontal limits confined comfortably inside the forest meadow
+    const minTargetY = Math.max(floorBaseY + 1.0, minY - 2.6);
+    const maxTargetY = maxY + 3.0;
+    const paddingX = Math.max(4.5, (maxX - minX) * 0.28);
     const minTargetX = minX - paddingX;
     const maxTargetX = maxX + paddingX + drawerShiftX;
+
+    // Soft progressive friction near pan borders so edge contact feels cushioned, not abrupt
+    const edgeZone = 1.6;
+    if (this.controls.target.x < minTargetX + edgeZone && this.panMomentum.x < 0) {
+      const ratio = Math.max(0, (this.controls.target.x - minTargetX) / edgeZone);
+      this.panMomentum.x *= 0.4 + 0.6 * ratio;
+    } else if (this.controls.target.x > maxTargetX - edgeZone && this.panMomentum.x > 0) {
+      const ratio = Math.max(0, (maxTargetX - this.controls.target.x) / edgeZone);
+      this.panMomentum.x *= 0.4 + 0.6 * ratio;
+    }
+
+    if (this.controls.target.y < minTargetY + edgeZone && this.panMomentum.y < 0) {
+      const ratio = Math.max(0, (this.controls.target.y - minTargetY) / edgeZone);
+      this.panMomentum.y *= 0.4 + 0.6 * ratio;
+    } else if (this.controls.target.y > maxTargetY - edgeZone && this.panMomentum.y > 0) {
+      const ratio = Math.max(0, (maxTargetY - this.controls.target.y) / edgeZone);
+      this.panMomentum.y *= 0.4 + 0.6 * ratio;
+    }
 
     if (this.controls.target.x <= minTargetX) {
       this.controls.target.x = minTargetX;
@@ -1767,13 +1812,24 @@ export class HeirloomScene {
       if (this.panMomentum.x > 0) this.panMomentum.x = 0;
     }
 
-    this.controls.target.z = 0;
+    if (this.controls.target.y <= minTargetY) {
+      this.controls.target.y = minTargetY;
+      if (this.panMomentum.y < 0) this.panMomentum.y = 0;
+    } else if (this.controls.target.y >= maxTargetY) {
+      this.controls.target.y = maxTargetY;
+      if (this.panMomentum.y > 0) this.panMomentum.y = 0;
+    }
 
-    // Keep camera locked in the cinematic straight-on alignment relative to target
-    this.camera.position.x = this.controls.target.x;
-    const tiltOffset = Math.sin(CINEMATIC_TILT_RAD) * dist;
-    this.camera.position.y = this.controls.target.y + tiltOffset;
-    this.camera.position.z = this.controls.target.z + Math.cos(CINEMATIC_TILT_RAD) * dist;
+    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -3, 3);
+    this.camera.position.copy(this.controls.target).add(this.offsetTmp);
+
+    // Smooth floor clearance without calling lookAt() so OrbitControls damping never shakes
+    const minCameraY = floorBaseY + 1.05;
+    if (this.camera.position.y < minCameraY) {
+      const lift = minCameraY - this.camera.position.y;
+      this.camera.position.y += lift;
+      this.controls.target.y += lift * 0.5;
+    }
   }
 
   private disposePersonVisual(visual: PersonVisual): void {
@@ -1843,19 +1899,44 @@ export class HeirloomScene {
       this.camera.position.addScaledVector(this.panUpAxis, deltaUp);
     }
 
-    // Smooth cinematic zoom transition
+    // Smooth zoom and gentle straight-on leveling when zoomed past overview threshold
     if (!this.flightActive) {
-      if (this.zoomTargetDistance !== null) {
+      this.offsetTmp.copy(this.camera.position).sub(this.controls.target);
+      this.sphericalTmp.setFromVector3(this.offsetTmp);
+
+      const targetDist = this.zoomTargetDistance ?? camDistBefore;
+      const limits = computeCameraLimitsForDistance(
+        targetDist,
+        this.flatPanEngaged,
+        this.getEffectiveOverviewThreshold(),
+      );
+      const lockedFlat = !limits.rotationEnabled;
+      const targetPhi = Math.PI / 2 - CINEMATIC_TILT_RAD;
+      const needsAngleRestore =
+        lockedFlat &&
+        (Math.abs(this.sphericalTmp.theta) > 0.001 ||
+          Math.abs(this.sphericalTmp.phi - targetPhi) > 0.001);
+
+      if (this.zoomTargetDistance !== null || needsAngleRestore) {
         const blend = 1 - Math.exp(-12 * navDt);
-        const currentDist = this.camera.position.distanceTo(this.controls.target);
-        const nextDist = THREE.MathUtils.lerp(currentDist, this.zoomTargetDistance, blend);
+        const nextDist =
+          this.zoomTargetDistance !== null
+            ? THREE.MathUtils.lerp(this.sphericalTmp.radius, this.zoomTargetDistance, blend)
+            : this.sphericalTmp.radius;
+
+        if (needsAngleRestore) {
+          this.sphericalTmp.theta = THREE.MathUtils.lerp(this.sphericalTmp.theta, 0, blend);
+          this.sphericalTmp.phi = THREE.MathUtils.lerp(this.sphericalTmp.phi, targetPhi, blend);
+        }
+
         this.sphericalTmp.radius = nextDist;
-        this.sphericalTmp.theta = 0;
-        this.sphericalTmp.phi = Math.PI / 2 - CINEMATIC_TILT_RAD;
         this.offsetTmp.setFromSpherical(this.sphericalTmp);
         this.camera.position.copy(this.controls.target).add(this.offsetTmp);
 
-        if (Math.abs(nextDist - this.zoomTargetDistance) < 0.02) {
+        if (
+          this.zoomTargetDistance !== null &&
+          Math.abs(nextDist - this.zoomTargetDistance) < 0.02
+        ) {
           this.zoomTargetDistance = null;
         }
       }

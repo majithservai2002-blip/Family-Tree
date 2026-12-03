@@ -412,6 +412,51 @@ export function translateTamilToEnglish(
   return transliterateTamilToLatin(clean);
 }
 
+/**
+ * Resolves the authoritative English word when committing a Tanglish/Latin buffer into Tamil.
+ * Preserves the user's exact Latin spelling (e.g. "Adam" -> "Adam", never overwritten with "Aatam"),
+ * while still translating canonical places ("canada" -> "Canada") and semantic roles ("software" -> "Software").
+ */
+export function resolveCommittedEnglishWord(
+  taWord: string,
+  latinWord: string,
+  context: TranslationFieldContext = 'name',
+): string {
+  const cleanTa = taWord.trim();
+  const cleanLatin = latinWord.trim();
+  if (!cleanLatin) {
+    return translateTamilToEnglish(cleanTa, context);
+  }
+
+  const preserveOrCapitalize = (w: string): string =>
+    /[A-Z]/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1);
+
+  // Explicit archival glossary match
+  if (ARCHIVAL_GLOSSARY_TA_EN[cleanTa]) {
+    return ARCHIVAL_GLOSSARY_TA_EN[cleanTa];
+  }
+
+  // Canonical place name match (e.g. கனடா -> Canada)
+  if (context === 'location') {
+    if (TAMIL_TO_ENGLISH_PLACES[cleanTa]) {
+      return TAMIL_TO_ENGLISH_PLACES[cleanTa];
+    }
+    return preserveOrCapitalize(cleanLatin);
+  }
+
+  // Semantic roles (occupation, biography, epitaph) prefer canonical English meaning if known
+  if (isSemanticContext(context)) {
+    const semanticEnglish = Array.from(SEMANTIC_DICTIONARY_TA_EN.get(cleanTa) ?? [])[0];
+    if (semanticEnglish) {
+      return toTitleCase(semanticEnglish);
+    }
+    return cleanLatin;
+  }
+
+  // Personal names: strictly preserve what the user typed in Latin (e.g. "Adam" stays "Adam")
+  return preserveOrCapitalize(cleanLatin);
+}
+
 export function translateEnglishToTamil(
   enText: string,
   context: TranslationFieldContext = 'name',

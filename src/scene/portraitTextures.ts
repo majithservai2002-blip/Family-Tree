@@ -36,7 +36,8 @@ function configureCanvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAnisotropy;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  // Nearest-mip selection with full anisotropic filtering prevents cross-mip trilinear text blur on cards
+  tex.minFilter = THREE.LinearMipmapNearestFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
   tex.needsUpdate = true;

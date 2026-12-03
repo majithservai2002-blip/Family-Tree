@@ -10,6 +10,8 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { AdminOverviewColumn } from './components/AdminOverviewColumn';
 import { AdminSettingsModal } from './components/AdminSettingsModal';
@@ -110,6 +112,12 @@ import {
   loadActiveArchive,
   savePrivatePhone,
 } from './storage/archiveDb';
+import {
+  getEntrySoundState,
+  initAndPlayEntrySound,
+  subscribeEntrySound,
+  toggleEntrySoundMute,
+} from './services/soundService';
 import type {
   FamilyArchive,
   LanguageCode,
@@ -158,6 +166,7 @@ export function App() {
   const [authNotice, setAuthNotice] = useState<string | undefined>(undefined);
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
   const [translating, setTranslating] = useState(false);
+  const [soundState, setSoundState] = useState(() => getEntrySoundState());
   const [cameraState, setCameraState] = useState<CameraHudState>({
     distance: 20,
     minDistance: 4.2,
@@ -207,6 +216,13 @@ export function App() {
   useEffect(() => {
     sceneRef.current?.setPrivacyRedacted(screenProtection.redacted);
   }, [screenProtection.redacted]);
+
+  // Fault-tolerant optional entry sound playback (runs silently if no sound file exists)
+  useEffect(() => {
+    const unsub = subscribeEntrySound(setSoundState);
+    void initAndPlayEntrySound();
+    return unsub;
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -1233,6 +1249,32 @@ export function App() {
           >
             <Compass size={14} strokeWidth={1.5} />
             <span>{t.frameTree}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="entry-sound-toggle-btn"
+            className="bar-pill-btn"
+            onClick={() => void toggleEntrySoundMute()}
+            title={
+              soundState.hasSound
+                ? soundState.muted
+                  ? lang === 'ta'
+                    ? 'ஒலியை இயக்கு'
+                    : `Unmute Entry Sound (${soundState.sourceLabel ?? 'Audio'})`
+                  : lang === 'ta'
+                    ? 'ஒலியை முடக்கு'
+                    : `Mute Entry Sound (${soundState.sourceLabel ?? 'Audio'})`
+                : lang === 'ta'
+                  ? 'நுழைவு ஒலி (ஒலிக்கோப்பு இல்லை — அமைதியாக இயங்குகிறது)'
+                  : 'Entry Sound (No audio file loaded)'
+            }
+          >
+            {soundState.muted || !soundState.hasSound ? (
+              <VolumeX size={14} strokeWidth={1.5} />
+            ) : (
+              <Volume2 size={14} strokeWidth={1.5} className="brass-icon" />
+            )}
           </button>
 
           {isAdminSession(session) && (

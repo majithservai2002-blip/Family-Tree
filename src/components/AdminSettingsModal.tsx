@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Trash2,
   UserCheck,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -24,6 +25,12 @@ import {
 import { isAdminSession } from '../engine/rbac';
 import { getTranslations } from '../i18n/translations';
 import { getConfiguredAdminMobile, setConfiguredAdminMobile } from '../services/authService';
+import {
+  clearCustomEntrySound,
+  getEntrySoundState,
+  setCustomEntrySoundFile,
+  subscribeEntrySound,
+} from '../services/soundService';
 import { exportArchiveBundle } from '../storage/archiveDb';
 import type {
   ArchiveGovernanceSettings,
@@ -102,6 +109,9 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<PendingConfirmTarget | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
+  const [soundState, setSoundState] = useState(() => getEntrySoundState());
+
+  React.useEffect(() => subscribeEntrySound(setSoundState), []);
 
   const settings = archive.settings ?? {};
   const drmEnabled = settings.drmEnabled ?? true;
@@ -445,6 +455,66 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     <option value="complete">{t.modeComplete}</option>
                   </select>
                 </label>
+              </div>
+
+              {/* Optional Entry & Ambient Sound */}
+              <div className="subpanel-box" data-testid="admin-entry-sound-panel">
+                <span className="section-label private-label-row">
+                  <Volume2 size={12} strokeWidth={1.6} className="brass-icon" />
+                  {lang === 'ta' ? 'நுழைவு ஒலி (விருப்பம்)' : 'Entry Sound (Optional)'}
+                </span>
+                <p className="empty-inline-note">
+                  {soundState.hasSound
+                    ? lang === 'ta'
+                      ? `தற்போதைய ஒலி: ${soundState.sourceLabel ?? 'Custom Sound'}`
+                      : `Loaded: ${soundState.sourceLabel ?? 'Custom Sound'}`
+                    : lang === 'ta'
+                      ? 'ஒலிக்கோப்பு இல்லை — செயலி அமைதியாக இயங்கும். கீழே ஒலிக்கோப்பை பதிவேற்றலாம் அல்லது public/assets/audio/entry-sound.mp3 சேர்க்கலாம்.'
+                      : 'No sound file loaded — app runs silently with zero errors. Upload an audio file below or place entry-sound.mp3 inside public/assets/audio/.'}
+                </p>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <label className="btn btn--secondary btn--sm" style={{ cursor: 'pointer' }}>
+                    {lang === 'ta' ? 'ஒலிக்கோப்பைத் தேர்ந்தெடு' : 'Choose Audio File'}
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      style={{ display: 'none' }}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setErrorMsg(null);
+                        setStatusMsg(null);
+                        const res = await setCustomEntrySoundFile(file);
+                        if (res.ok) {
+                          setStatusMsg(
+                            lang === 'ta'
+                              ? `நுழைவு ஒலி "${file.name}" சேமிக்கப்பட்டது.`
+                              : `Entry sound "${file.name}" saved.`,
+                          );
+                        } else {
+                          setErrorMsg(res.error ?? 'Failed to save audio.');
+                        }
+                      }}
+                    />
+                  </label>
+                  {soundState.hasSound && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => {
+                        clearCustomEntrySound();
+                        setStatusMsg(
+                          lang === 'ta'
+                            ? 'விருப்ப நுழைவு ஒலி நீக்கப்பட்டது.'
+                            : 'Custom entry sound removed.',
+                        );
+                      }}
+                    >
+                      {lang === 'ta' ? 'ஒலியை நீக்கு' : 'Remove Sound'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Designated Family Representatives Overview */}

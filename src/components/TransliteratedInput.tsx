@@ -15,11 +15,11 @@ import {
 
 interface TransliteratedInputProps {
   value: string;
-  onChange: (nextValue: string) => void;
+  onChange: (nextValue: string, meta?: { fromLatinCommit?: boolean }) => void;
   translitMode: 'inline-replace' | 'companion-suggest';
   fieldContext?: TranslatableField;
   onAcceptCompanion?: (tamilText: string) => void;
-  onLatinBufferChange?: (buffer: string) => void;
+  onLatinBufferChange?: (buffer: string, prevBuffer: string) => void;
   onCommitWithLatin?: (tamilText: string, latinText: string) => void;
   companionLocked?: boolean;
   companionValue?: string;
@@ -29,6 +29,7 @@ interface TransliteratedInputProps {
   dataTestId?: string;
   invalid?: boolean;
   autoFocus?: boolean;
+  inputElRef?: React.MutableRefObject<HTMLInputElement | HTMLTextAreaElement | null>;
   onBlur?: () => void;
 }
 
@@ -64,6 +65,7 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
   dataTestId,
   invalid = false,
   autoFocus,
+  inputElRef,
   onBlur,
 }) => {
   const isTamilPrimary = translitMode === 'inline-replace';
@@ -279,7 +281,7 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
     const committedLatin = latinBuffer;
     if (!cleanTamil) {
       setLatinBuffer('');
-      onLatinBufferChange?.('');
+      onLatinBufferChange?.('', committedLatin);
       return;
     }
     const base = sanitizedPermanentValue;
@@ -290,11 +292,10 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
     const nextCaret = pos + inserted.length;
 
     setLatinBuffer('');
-    onLatinBufferChange?.('');
     setDismissedForQuery(null);
     setActiveIndex(0);
     setCaretPos(nextCaret);
-    onChange(nextVal);
+    onChange(nextVal, { fromLatinCommit: true });
     onCommitWithLatin?.(cleanTamil, committedLatin);
 
     if (refocusInput) {
@@ -345,11 +346,10 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
         } else {
           setCaretPos(start);
         }
-        setLatinBuffer((prev) => {
-          const next = prev + e.key;
-          onLatinBufferChange?.(next);
-          return next;
-        });
+        const prevBuf = latinBuffer;
+        const nextBuf = prevBuf + e.key;
+        setLatinBuffer(nextBuf);
+        onLatinBufferChange?.(nextBuf, prevBuf);
         setEditedWhileFocused(true);
         setDismissedForQuery(null);
         setActiveIndex(0);
@@ -371,11 +371,10 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
 
       if (e.key === 'Backspace' && latinBuffer.length > 0) {
         e.preventDefault();
-        setLatinBuffer((prev) => {
-          const next = prev.slice(0, -1);
-          onLatinBufferChange?.(next);
-          return next;
-        });
+        const prevBuf = latinBuffer;
+        const nextBuf = prevBuf.slice(0, -1);
+        setLatinBuffer(nextBuf);
+        onLatinBufferChange?.(nextBuf, prevBuf);
         setActiveIndex(0);
         return;
       }
@@ -383,8 +382,9 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
       if (e.key === 'Escape' && latinBuffer.length > 0) {
         e.preventDefault();
         e.stopPropagation();
+        const prev = latinBuffer;
         setLatinBuffer('');
-        onLatinBufferChange?.('');
+        onLatinBufferChange?.('', prev);
         return;
       }
     }
@@ -463,10 +463,14 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
             setEditedWhileFocused(true);
             setDismissedForQuery(null);
             setCaretPos(committed.length);
-            onChange(committed);
+            onChange(committed, { fromLatinCommit: true });
+            if (topTamil) onCommitWithLatin?.(topTamil, combinedBuf);
             return;
           }
-          setLatinBuffer((prev) => `${prev}${asciiWord}`);
+          const prevBuf = latinBuffer;
+          const nextBuf = `${prevBuf}${asciiWord}`;
+          setLatinBuffer(nextBuf);
+          onLatinBufferChange?.(nextBuf, prevBuf);
           setEditedWhileFocused(true);
           setDismissedForQuery(null);
           setActiveIndex(0);
@@ -514,11 +518,13 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
         const cleanTamil = whitelistUnicodeTamil(fallback).value;
         const base = sanitizedPermanentValue;
         const pos = Math.min(effectiveCaret, base.length);
-        onChange(whitelistUnicodeTamil(`${base.slice(0, pos)}${cleanTamil}${base.slice(pos)}`).value);
+        onChange(
+          whitelistUnicodeTamil(`${base.slice(0, pos)}${cleanTamil}${base.slice(pos)}`).value,
+          { fromLatinCommit: true },
+        );
         onCommitWithLatin?.(cleanTamil, committedLatin);
       }
       setLatinBuffer('');
-      onLatinBufferChange?.('');
     }
     setFocused(false);
     setEditedWhileFocused(false);
@@ -533,6 +539,7 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
         <textarea
           ref={(el) => {
             inputRef.current = el;
+            if (inputElRef) inputElRef.current = el;
           }}
           rows={rows}
           data-testid={dataTestId}
@@ -556,6 +563,7 @@ export const TransliteratedInput: React.FC<TransliteratedInputProps> = ({
         <input
           ref={(el) => {
             inputRef.current = el;
+            if (inputElRef) inputElRef.current = el;
           }}
           type="text"
           data-testid={dataTestId}
