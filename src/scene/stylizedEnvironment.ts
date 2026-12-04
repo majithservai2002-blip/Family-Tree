@@ -565,6 +565,24 @@ function createVolumetricSunbeamTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function getAdaptiveGrassBladeCount(): number {
+  if (typeof window === 'undefined') return 1000000; // 10 lakhs
+  const isNarrowOrTouch =
+    window.innerWidth <= 768 ||
+    (typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches);
+  if (isNarrowOrTouch) return 1000000; // 5 lakhs
+
+  const nav = window.navigator as Navigator & { deviceMemory?: number };
+  const mem = nav.deviceMemory ?? 4;
+  const cores = nav.hardwareConcurrency ?? 4;
+  const dpr = window.devicePixelRatio || 1;
+  if (mem >= 8 && cores >= 8 && dpr >= 1.5) {
+    return 1250000;
+  }
+  return 1150000;
+}
+
 export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmentController {
   const group = new THREE.Group();
   group.name = 'PhotorealCinematicEnvironment';
@@ -996,8 +1014,8 @@ export function createStylizedEnvironment(maxAnisotropy = 4): StylizedEnvironmen
   sprigGeo.setAttribute('aCrownShade', new THREE.InstancedBufferAttribute(aCrownShade, 1));
   disposables.push(trunkGeo, trunkMat, leafTex, sprigGeo, sprigMat);
 
-  // 6. High-Density Velvety Grass Blades (75,000 taller blades (+40%), cohesive unified wind wave)
-  const BLADE_COUNT = 1000000;
+  // 6. Adaptive Velvety Grass Blades (scales safely across mobile, laptop, and high-DPI desktops)
+  const BLADE_COUNT = getAdaptiveGrassBladeCount();
   const bladeGeo = createCurvedGrassBladeGeometry();
   const aColorVar = new Float32Array(BLADE_COUNT);
   const aDewSeed = new Float32Array(BLADE_COUNT);

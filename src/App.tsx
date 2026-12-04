@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ClipboardCheck,
@@ -14,20 +14,37 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { AdminOverviewColumn } from './components/AdminOverviewColumn';
-import { AdminSettingsModal } from './components/AdminSettingsModal';
-import { ArchiveMenuModal } from './components/ArchiveMenuModal';
-import { AuthGateModal } from './components/AuthGateModal';
 import { CameraNavigator } from './components/CameraNavigator';
-import { DirectoryModal } from './components/DirectoryModal';
 import { DossierDrawer } from './components/DossierDrawer';
-import {
-  PersonEditorModal,
-  type EditorModalMode,
-  type PersonEditorSubmission,
+import type {
+  EditorModalMode,
+  PersonEditorSubmission,
 } from './components/PersonEditorModal';
-import { ProfileModal } from './components/ProfileModal';
-import { ReviewQueueModal } from './components/ReviewQueueModal';
-import { UnionEditorModal } from './components/UnionEditorModal';
+
+const AdminSettingsModal = lazy(() =>
+  import('./components/AdminSettingsModal').then((m) => ({ default: m.AdminSettingsModal })),
+);
+const ArchiveMenuModal = lazy(() =>
+  import('./components/ArchiveMenuModal').then((m) => ({ default: m.ArchiveMenuModal })),
+);
+const AuthGateModal = lazy(() =>
+  import('./components/AuthGateModal').then((m) => ({ default: m.AuthGateModal })),
+);
+const DirectoryModal = lazy(() =>
+  import('./components/DirectoryModal').then((m) => ({ default: m.DirectoryModal })),
+);
+const PersonEditorModal = lazy(() =>
+  import('./components/PersonEditorModal').then((m) => ({ default: m.PersonEditorModal })),
+);
+const ProfileModal = lazy(() =>
+  import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal })),
+);
+const ReviewQueueModal = lazy(() =>
+  import('./components/ReviewQueueModal').then((m) => ({ default: m.ReviewQueueModal })),
+);
+const UnionEditorModal = lazy(() =>
+  import('./components/UnionEditorModal').then((m) => ({ default: m.UnionEditorModal })),
+);
 import { subscribeNotificationEvents } from './core/updateHooks';
 import {
   createSampleHeirloomArchive,
@@ -1461,147 +1478,166 @@ export function App() {
         />
       )}
 
-      {/* Double-Click Individual Profile Modal (Houses Occupation / Calling) */}
-      {archive && profileModalPerson && (
-        <ProfileModal
-          lang={lang}
-          archive={archive}
-          person={profileModalPerson}
-          session={effectiveSession}
-          onNavigatePerson={(id) => navigateToPerson(id, true)}
-          onOpenEditor={(mode) => setEditorMode(mode)}
-          onRequireAuth={() => promptAuth()}
-          onClose={() => setProfileModalPersonId(null)}
-        />
-      )}
+      {/* Lazy-Loaded Modals (split out of initial 3D viewer bundle) */}
+      <Suspense fallback={null}>
+        {/* Double-Click Individual Profile Modal (Houses Occupation / Calling) */}
+        {archive && profileModalPerson && (
+          <ProfileModal
+            lang={lang}
+            archive={archive}
+            person={profileModalPerson}
+            session={effectiveSession}
+            onNavigatePerson={(id) => navigateToPerson(id, true)}
+            onOpenEditor={(mode) => setEditorMode(mode)}
+            onRequireAuth={() => promptAuth()}
+            onClose={() => setProfileModalPersonId(null)}
+          />
+        )}
 
-      {archive && editorMode && (
-        <PersonEditorModal
-          lang={lang}
-          archive={archive}
-          session={effectiveSession}
-          mode={editorMode}
-          onClose={() => setEditorMode(null)}
-          onSubmit={(sub) => void handleEditorSubmit(sub)}
-          onDeletePerson={(id) => handleDeletePerson(id)}
-        />
-      )}
+        {archive && editorMode && (
+          <PersonEditorModal
+            lang={lang}
+            archive={archive}
+            session={effectiveSession}
+            mode={editorMode}
+            onClose={() => setEditorMode(null)}
+            onSubmit={(sub) => void handleEditorSubmit(sub)}
+            onDeletePerson={(id) => handleDeletePerson(id)}
+          />
+        )}
 
-      {archive && editingUnion && (
-        <UnionEditorModal
-          lang={lang}
-          archive={archive}
-          union={editingUnion}
-          canDelete={isAdminSession(effectiveSession) && editingUnion.childIds.length === 0}
-          onDelete={handleDeleteUnion}
-          onClose={() => setEditingUnionId(null)}
-          onSave={(unionId, draft) => void handleSaveUnion(unionId, draft)}
-        />
-      )}
+        {archive && editingUnion && (
+          <UnionEditorModal
+            lang={lang}
+            archive={archive}
+            union={editingUnion}
+            canDelete={isAdminSession(effectiveSession) && editingUnion.childIds.length === 0}
+            onDelete={handleDeleteUnion}
+            onClose={() => setEditingUnionId(null)}
+            onSave={(unionId, draft) => void handleSaveUnion(unionId, draft)}
+          />
+        )}
 
-      {archive && directoryOpen && (
-        <DirectoryModal
-          lang={lang}
-          archive={archive}
-          session={effectiveSession}
-          focusedPersonId={focusedPersonId}
-          onSelectPerson={(id) => navigateToPerson(id, true)}
-          onEditPerson={(id) => setEditorMode({ kind: 'edit', personId: id })}
-          onClose={() => setDirectoryOpen(false)}
-        />
-      )}
+        {archive && directoryOpen && (
+          <DirectoryModal
+            lang={lang}
+            archive={archive}
+            session={effectiveSession}
+            focusedPersonId={focusedPersonId}
+            onSelectPerson={(id) => navigateToPerson(id, true)}
+            onEditPerson={(id) => setEditorMode({ kind: 'edit', personId: id })}
+            onClose={() => setDirectoryOpen(false)}
+          />
+        )}
 
-      {archive && archiveMenuOpen && (
-        <ArchiveMenuModal
-          lang={lang}
-          archive={archive}
-          session={effectiveSession}
-          onUpdateTitle={(title, subtitle) => {
-            if (!canManageArchiveSettings(effectiveSession)) return;
-            commitArchive({ ...archive, title, subtitle, updatedAt: Date.now() });
-          }}
-          onCreateBlankArchive={handleCreateBlankArchive}
-          onRestoreSampleArchive={handleRestoreSample}
-          onLoadTamilSampleArchive={handleLoadTamilSample}
-          onLoadArchive={handleLoadArchive}
-          onRequireAuth={() => promptAuth()}
-          onClose={() => setArchiveMenuOpen(false)}
-        />
-      )}
+        {archive && archiveMenuOpen && (
+          <ArchiveMenuModal
+            lang={lang}
+            archive={archive}
+            session={effectiveSession}
+            onUpdateTitle={(title, subtitle) => {
+              if (!canManageArchiveSettings(effectiveSession)) return;
+              commitArchive({ ...archive, title, subtitle, updatedAt: Date.now() });
+            }}
+            onCreateBlankArchive={handleCreateBlankArchive}
+            onRestoreSampleArchive={handleRestoreSample}
+            onLoadTamilSampleArchive={handleLoadTamilSample}
+            onLoadArchive={handleLoadArchive}
+            onRequireAuth={() => promptAuth()}
+            onClose={() => setArchiveMenuOpen(false)}
+          />
+        )}
 
-      {authModalOpen && (
-        <AuthGateModal
-          lang={lang}
-          currentSession={effectiveSession}
-          notice={authNotice}
-          onAuthenticated={(nextSession) => {
-            setSession(nextSession);
-            setAuthNotice(undefined);
-          }}
-          onAdminMobileChanged={(nextAdminMobile) => {
-            if (archive) {
-              commitArchive({ ...archive, adminMobile: nextAdminMobile });
-            }
-            setSession(loadActiveSession());
-          }}
-          onOpenAdminSettings={() => setAdminSettingsOpen(true)}
-          onSignOut={() => {
-            signOutSession();
-            setSession(null);
-          }}
-          onClose={() => setAuthModalOpen(false)}
-        />
-      )}
+        {authModalOpen && (
+          <AuthGateModal
+            lang={lang}
+            currentSession={effectiveSession}
+            notice={authNotice}
+            onAuthenticated={(nextSession) => {
+              setSession(nextSession);
+              setAuthNotice(undefined);
+            }}
+            onAdminMobileChanged={(nextAdminMobile) => {
+              if (archive) {
+                commitArchive({ ...archive, adminMobile: nextAdminMobile });
+              }
+              setSession(loadActiveSession());
+            }}
+            onOpenAdminSettings={() => setAdminSettingsOpen(true)}
+            onSignOut={() => {
+              signOutSession();
+              setSession(null);
+            }}
+            onClose={() => setAuthModalOpen(false)}
+          />
+        )}
 
-      {archive && adminSettingsOpen && isAdminSession(effectiveSession) && (
-        <AdminSettingsModal
-          lang={lang}
-          archive={archive}
-          session={effectiveSession}
-          submissions={submissions}
-          onDeletePerson={(id) => handleDeletePerson(id)}
-          onApproveDeleteSubmission={(sub) => handleApproveSubmission(sub)}
-          onRejectSubmission={(sub) => handleRejectSubmission(sub)}
-          onAdminMobileChanged={(nextAdminMobile) => {
-            if (archive) {
-              commitArchive({ ...archive, adminMobile: nextAdminMobile });
-            }
-            setSession(loadActiveSession());
-          }}
-          onUpdateArchiveSettings={(nextSettings) => {
-            if (!archive) return;
-            commitArchive({ ...archive, settings: nextSettings, updatedAt: Date.now() });
-            if (nextSettings.defaultViewMode) {
-              pendingFitAllRef.current = true;
-              setViewMode(nextSettings.defaultViewMode);
-            }
-          }}
-          onUpdateArchiveMeta={(title, subtitle) => {
-            if (!archive) return;
-            commitArchive({ ...archive, title, subtitle, updatedAt: Date.now() });
-          }}
-          onRevokeRepresentative={(personId) => {
-            if (!archive || !archive.people[personId]) return;
-            const nextPeople = {
-              ...archive.people,
-              [personId]: {
-                ...archive.people[personId],
-                isExternalFamily: false,
-                representativeMobile: undefined,
-                representativeName: undefined,
-                updatedAt: Date.now(),
-              },
-            };
-            commitArchive({ ...archive, people: nextPeople, updatedAt: Date.now() });
-          }}
-          onClearDeletedLog={() => {
-            if (!archive) return;
-            commitArchive({ ...archive, deletedPeople: [], updatedAt: Date.now() });
-          }}
-          onSelectPerson={(id) => navigateToPerson(id, true)}
-          onClose={() => setAdminSettingsOpen(false)}
-        />
-      )}
+        {archive && adminSettingsOpen && isAdminSession(effectiveSession) && (
+          <AdminSettingsModal
+            lang={lang}
+            archive={archive}
+            session={effectiveSession}
+            submissions={submissions}
+            onDeletePerson={(id) => handleDeletePerson(id)}
+            onApproveDeleteSubmission={(sub) => handleApproveSubmission(sub)}
+            onRejectSubmission={(sub) => handleRejectSubmission(sub)}
+            onAdminMobileChanged={(nextAdminMobile) => {
+              if (archive) {
+                commitArchive({ ...archive, adminMobile: nextAdminMobile });
+              }
+              setSession(loadActiveSession());
+            }}
+            onUpdateArchiveSettings={(nextSettings) => {
+              if (!archive) return;
+              commitArchive({ ...archive, settings: nextSettings, updatedAt: Date.now() });
+              if (nextSettings.defaultViewMode) {
+                pendingFitAllRef.current = true;
+                setViewMode(nextSettings.defaultViewMode);
+              }
+            }}
+            onUpdateArchiveMeta={(title, subtitle) => {
+              if (!archive) return;
+              commitArchive({ ...archive, title, subtitle, updatedAt: Date.now() });
+            }}
+            onRevokeRepresentative={(personId) => {
+              if (!archive || !archive.people[personId]) return;
+              const nextPeople = {
+                ...archive.people,
+                [personId]: {
+                  ...archive.people[personId],
+                  isExternalFamily: false,
+                  representativeMobile: undefined,
+                  representativeName: undefined,
+                  updatedAt: Date.now(),
+                },
+              };
+              commitArchive({ ...archive, people: nextPeople, updatedAt: Date.now() });
+            }}
+            onClearDeletedLog={() => {
+              if (!archive) return;
+              commitArchive({ ...archive, deletedPeople: [], updatedAt: Date.now() });
+            }}
+            onSelectPerson={(id) => navigateToPerson(id, true)}
+            onClose={() => setAdminSettingsOpen(false)}
+          />
+        )}
+
+        {archive && effectiveSession && reviewQueueOpen && (
+          <ReviewQueueModal
+            lang={lang}
+            archive={archive}
+            session={effectiveSession}
+            submissions={submissions}
+            onApprove={(sub) => void handleApproveSubmission(sub)}
+            onReject={(sub) => void handleRejectSubmission(sub)}
+            onWithdraw={(sub) => void handleWithdrawSubmission(sub)}
+            onNavigatePerson={(id) => navigateToPerson(id, true)}
+            onEditPerson={(id) => setEditorMode({ kind: 'edit', personId: id })}
+            onOpenAdminSettings={() => setAdminSettingsOpen(true)}
+            onClose={() => setReviewQueueOpen(false)}
+          />
+        )}
+      </Suspense>
 
       {archive && !effectiveSession && !allowGuestView && (
         <div
@@ -1624,22 +1660,6 @@ export function App() {
             </button>
           </div>
         </div>
-      )}
-
-      {archive && effectiveSession && reviewQueueOpen && (
-        <ReviewQueueModal
-          lang={lang}
-          archive={archive}
-          session={effectiveSession}
-          submissions={submissions}
-          onApprove={(sub) => void handleApproveSubmission(sub)}
-          onReject={(sub) => void handleRejectSubmission(sub)}
-          onWithdraw={(sub) => void handleWithdrawSubmission(sub)}
-          onNavigatePerson={(id) => navigateToPerson(id, true)}
-          onEditPerson={(id) => setEditorMode({ kind: 'edit', personId: id })}
-          onOpenAdminSettings={() => setAdminSettingsOpen(true)}
-          onClose={() => setReviewQueueOpen(false)}
-        />
       )}
 
       {screenProtection.redacted && (
