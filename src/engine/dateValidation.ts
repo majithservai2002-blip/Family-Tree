@@ -16,6 +16,71 @@ export interface DateChronologyResult {
   resolvedDeathYear?: number;
 }
 
+const ENGLISH_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+const TAMIL_MONTHS = [
+  'ஜனவரி',
+  'பிப்ரவரி',
+  'மார்ச்',
+  'ஏப்ரல்',
+  'மே',
+  'ஜூன்',
+  'ஜூலை',
+  'ஆகஸ்ட்',
+  'செப்டம்பர்',
+  'அக்டோபர்',
+  'நவம்பர்',
+  'டிசம்பர்',
+] as const;
+
+/**
+ * Enforces a strict DD-MM-YYYY numeric mask from any user input.
+ * Non-digit characters are stripped and hyphens are inserted automatically.
+ */
+export function formatDateMaskInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
+}
+
+/**
+ * Renders a DD-MM-YYYY (or DD/MM/YYYY) date string with the full localized month name
+ * (e.g., "19-09-1949" -> "19 September 1949" in EN or "19 செப்டம்பர் 1949" in TA).
+ */
+export function formatLocalizedFullDate(
+  raw: string | undefined,
+  lang: LanguageCode = 'en',
+): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const dmyMatch = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmyMatch) {
+    const day = Number(dmyMatch[1]);
+    const month = Number(dmyMatch[2]);
+    const year = Number(dmyMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const monthName = lang === 'ta' ? TAMIL_MONTHS[month - 1] : ENGLISH_MONTHS[month - 1];
+      return `${day} ${monthName} ${year}`;
+    }
+  }
+  return trimmed;
+}
+
 function extractYearFromDateString(raw?: string): number | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
@@ -39,6 +104,12 @@ function parseFullCalendarTimestamp(raw?: string): number | undefined {
   const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (isoMatch) {
     const ms = Date.UTC(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    return Number.isFinite(ms) ? ms : undefined;
+  }
+
+  const dmyMatch = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmyMatch) {
+    const ms = Date.UTC(Number(dmyMatch[3]), Number(dmyMatch[2]) - 1, Number(dmyMatch[1]));
     return Number.isFinite(ms) ? ms : undefined;
   }
 

@@ -30,6 +30,42 @@ export type TieredInteractionStage = 0 | 1 | 2;
 
 export const TIER1_FOCUS_ZOOM_NORMALIZED = 0.45;
 export const TIER2_PORTRAIT_ZOOM_NORMALIZED = 0.76;
+export const DOUBLE_SPACE_WINDOW_MS = 380;
+
+export interface FocusPersonOptions {
+  preservePitch?: boolean;
+  centerDirectly?: boolean;
+  eyeLevel?: boolean;
+}
+
+export interface SpacebarActionContext {
+  hasFocusedPerson: boolean;
+  nowMs: number;
+  lastSpacePressMs: number;
+  doublePressWindowMs?: number;
+  isAlreadyFocusedBySpacebar?: boolean;
+}
+
+export type SpacebarActionResult =
+  | { action: 'focus-node'; nextLastSpacePressMs: number }
+  | { action: 'reset-overview'; nextLastSpacePressMs: number };
+
+/**
+ * Sequential Spacebar state machine:
+ * - State 1 (First Press): Full zoom-out centered directly on the selected node without altering pitch.
+ * - State 2 (Second Press / Double Press): Unlock default viewing state and return to tree center overview.
+ */
+export function resolveSpacebarAction(ctx: SpacebarActionContext): SpacebarActionResult {
+  const windowMs = ctx.doublePressWindowMs ?? DOUBLE_SPACE_WINDOW_MS;
+  const isDoublePress =
+    ctx.lastSpacePressMs > 0 && ctx.nowMs - ctx.lastSpacePressMs <= windowMs;
+
+  if (isDoublePress || ctx.isAlreadyFocusedBySpacebar || !ctx.hasFocusedPerson) {
+    return { action: 'reset-overview', nextLastSpacePressMs: 0 };
+  }
+
+  return { action: 'focus-node', nextLastSpacePressMs: ctx.nowMs };
+}
 
 export interface HeirloomSceneCallbacks {
   onSelectPerson: (personId: string, zoomStage?: TieredInteractionStage) => void;
@@ -130,7 +166,7 @@ export type TieredSceneClickOutcome =
  *   union clasps, or any different node preserve the current stage 1 viewport & focus.
  */
 export function resolveTieredSceneClick(ctx: TieredSceneClickContext): TieredSceneClickOutcome {
-  if (ctx.hitType === 'label' || ctx.hitType === 'connector') {
+  if (ctx.hitType === 'connector') {
     return { action: 'preserve-state' };
   }
 
@@ -140,12 +176,14 @@ export function resolveTieredSceneClick(ctx: TieredSceneClickContext): TieredSce
         ? Math.round(ctx.currentZoomNormalized * 100)
         : -1;
 
+    // Already at full zoom-out: only close/clear focus without moving or zooming camera
+    if (ctx.isOverviewAutoZoomActive || (zoomPct >= 0 && zoomPct < 30 && ctx.tieredStage === 0)) {
+      return { action: 'clear-focus', nextStage: 0, nextTargetPersonId: null };
+    }
+
     if (
       ctx.tieredStage === 2 ||
-      (ctx.tieredStage === 0 &&
-        !ctx.isOverviewAutoZoomActive &&
-        Boolean(ctx.focusedPersonId) &&
-        zoomPct >= 62)
+      (ctx.tieredStage === 0 && Boolean(ctx.focusedPersonId) && zoomPct >= 62)
     ) {
       const targetId = ctx.tieredTargetPersonId ?? ctx.focusedPersonId;
       if (targetId) {
@@ -161,11 +199,7 @@ export function resolveTieredSceneClick(ctx: TieredSceneClickContext): TieredSce
 
     if (
       ctx.tieredStage === 1 ||
-      (ctx.tieredStage === 0 &&
-        !ctx.isOverviewAutoZoomActive &&
-        Boolean(ctx.focusedPersonId) &&
-        zoomPct >= 38 &&
-        zoomPct < 62)
+      (ctx.tieredStage === 0 && Boolean(ctx.focusedPersonId) && zoomPct >= 30 && zoomPct < 62)
     ) {
       return {
         action: 'reset-overview',
@@ -199,7 +233,13 @@ export function resolveTieredSceneClick(ctx: TieredSceneClickContext): TieredSce
         zoomNormalized: TIER2_PORTRAIT_ZOOM_NORMALIZED,
       };
     }
-    return { action: 'preserve-state' };
+    return {
+      action: 'zoom-stage-1',
+      personId,
+      nextStage: 1,
+      nextTargetPersonId: personId,
+      zoomNormalized: TIER1_FOCUS_ZOOM_NORMALIZED,
+    };
   }
 
   if (ctx.tieredStage === 2) {
@@ -212,10 +252,11 @@ export function resolveTieredSceneClick(ctx: TieredSceneClickContext): TieredSce
       };
     }
     return {
-      action: 'select-in-place',
+      action: 'zoom-stage-1',
       personId,
-      nextStage: 0,
-      nextTargetPersonId: null,
+      nextStage: 1,
+      nextTargetPersonId: personId,
+      zoomNormalized: TIER1_FOCUS_ZOOM_NORMALIZED,
     };
   }
 
@@ -231,10 +272,11 @@ export function resolveTieredSceneClick(ctx: TieredSceneClickContext): TieredSce
 
   if (personId !== ctx.focusedPersonId) {
     return {
-      action: 'select-in-place',
+      action: 'zoom-stage-1',
       personId,
-      nextStage: 0,
-      nextTargetPersonId: null,
+      nextStage: 1,
+      nextTargetPersonId: personId,
+      zoomNormalized: TIER1_FOCUS_ZOOM_NORMALIZED,
     };
   }
 
@@ -365,15 +407,15 @@ export function computeTiltAngleForDistance(_dist: number, _flatPanEngaged = fal
 
 /**
  * Enforces constrained ±45° orbit controls (left, right, and upward tilt only — strictly blocking
- * downward underground tilt below Math.PI/2) in overview, and disables rotation completely when zoomed in.
+ * downward underground tilt below Math.PI/2) in overview, and disables rotation completely when
+ * zoomed in or when manual zoom / flat planar pan mode is engaged.
  */
 export function computeCameraLimitsForDistance(
   dist: number,
   flatPanEngaged = false,
   overviewThreshold = ZOOM_OVERVIEW_DISTANCE,
 ): CameraNavigationLimits {
-  void flatPanEngaged;
-  if (dist < overviewThreshold) {
+  if (flatPanEngaged || dist < overviewThreshold) {
     return {
       mode: 'branch',
       rotationEnabled: false,
@@ -389,6 +431,55 @@ export function computeCameraLimitsForDistance(
     minPolar: Math.PI / 2 - MAX_ORBIT_ELEVATION_RAD,
     maxPolar: Math.PI / 2,
   };
+}
+
+/**
+ * Computes the full-extents zoom-out distance so the entire active tree fits cleanly
+ * within the viewport without clipping, expanding beyond CINEMATIC_MAX_DISTANCE when needed.
+ */
+export function computeFullExtentsDistance(
+  bounds: { minX: number; maxX: number; minY: number; maxY: number },
+  fovDeg: number,
+  aspect: number,
+  drawerOpen: boolean,
+  isMobileStacked: boolean,
+): number {
+  const dx = Math.max(0, bounds.maxX - bounds.minX);
+  const dy = Math.max(0, bounds.maxY - bounds.minY);
+  const fovRad = THREE.MathUtils.degToRad(fovDeg);
+  const halfTan = Math.max(0.05, Math.tan(fovRad / 2));
+  const safeAspect = Math.max(0.65, aspect);
+
+  const fitH = (dy + 3.4) / (2 * halfTan);
+  const baseFitW = (dx + 4.4) / (2 * halfTan * safeAspect);
+  const baseDist = Math.max(16.6, Math.max(fitH, baseFitW) * 1.08);
+  const drawerShiftX = drawerOpen && !isMobileStacked ? Math.min(2.8, baseDist * 0.1) : 0;
+  const fitWWithDrawer = (dx + 4.4 + drawerShiftX * 2) / (2 * halfTan * safeAspect);
+  const requiredFitDist = Math.max(16.6, Math.max(fitH, fitWWithDrawer) * 1.08);
+
+  return Math.max(CINEMATIC_MAX_DISTANCE, requiredFitDist);
+}
+
+/**
+ * Computes target and camera end position for direct node framing while preserving
+ * the camera's current pitch (polar) and azimuth angles.
+ */
+export function computePreservedPitchFocusPose(
+  nodePosition: { x: number; y: number; z: number },
+  currentCameraPos: THREE.Vector3,
+  currentTarget: THREE.Vector3,
+  desiredDist: number,
+): { target: THREE.Vector3; endPos: THREE.Vector3 } {
+  const offset = currentCameraPos.clone().sub(currentTarget);
+  const spherical = new THREE.Spherical().setFromVector3(offset);
+  const target = new THREE.Vector3(nodePosition.x, nodePosition.y, nodePosition.z);
+  const endOffset = new THREE.Vector3().setFromSphericalCoords(
+    desiredDist,
+    spherical.phi,
+    spherical.theta,
+  );
+  const endPos = target.clone().add(endOffset);
+  return { target, endPos };
 }
 
 export function distanceToZoomNormalized(
@@ -506,9 +597,11 @@ export class HeirloomScene {
   private readonly matBoardGeo: THREE.ExtrudeGeometry;
   private readonly portraitPlaneGeo: THREE.PlaneGeometry;
   private readonly nameplatePlaneGeo: THREE.PlaneGeometry;
+  private readonly cardHitGeo: THREE.PlaneGeometry;
   private readonly claspGeo: THREE.TorusGeometry;
   private readonly claspHitGeo: THREE.CircleGeometry;
   private readonly claspHitMat: THREE.MeshBasicMaterial;
+  private readonly raycastTargets: THREE.Object3D[] = [];
 
   private readonly floorGroup: THREE.Group;
   private readonly environment: StylizedEnvironmentController;
@@ -668,6 +761,7 @@ export class HeirloomScene {
 
     this.portraitPlaneGeo = new THREE.PlaneGeometry(1.68, 2.14);
     this.nameplatePlaneGeo = new THREE.PlaneGeometry(1.984, 0.56);
+    this.cardHitGeo = new THREE.PlaneGeometry(1.94, 2.46);
     this.claspGeo = new THREE.TorusGeometry(0.088, 0.022, 16, 44);
     this.claspHitGeo = new THREE.CircleGeometry(0.11, 16);
     this.claspHitMat = new THREE.MeshBasicMaterial({
@@ -784,14 +878,16 @@ export class HeirloomScene {
 
     this.targetFloorY = layout.bounds.minY - 1.9;
 
-    const dx = layout.bounds.maxX - layout.bounds.minX;
-    const dy = layout.bounds.maxY - layout.bounds.minY;
-    const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const fitH = (dy + 2.8) / (2 * Math.tan(fovRad / 2));
-    const fitW = (dx + 3.8) / (2 * Math.tan(fovRad / 2) * Math.max(0.65, this.camera.aspect));
-    const overviewDist = THREE.MathUtils.clamp(Math.max(16.6, Math.max(fitH, fitW) * 1.05), 16.6, 30);
-    this.overviewBaselineDist = overviewDist;
-    this.controls.maxDistance = Math.min(34, Math.max(22, overviewDist * 1.08));
+    const isMobileStacked = (this.container.clientWidth || window.innerWidth) <= 768;
+    const maxZoomOutDist = computeFullExtentsDistance(
+      layout.bounds,
+      this.camera.fov,
+      this.camera.aspect,
+      this.drawerOpen,
+      isMobileStacked,
+    );
+    this.overviewBaselineDist = maxZoomOutDist;
+    this.controls.maxDistance = maxZoomOutDist;
     this.controls.minDistance = CINEMATIC_MIN_DISTANCE;
 
     const hasFocus = Boolean(focusedPersonId && layout.nodes[focusedPersonId]);
@@ -1037,6 +1133,11 @@ export class HeirloomScene {
     nameplateMesh.userData = { hitType: 'label', personId: person.id } satisfies HitUserData;
     cardGroup.add(nameplateMesh);
 
+    const cardHitMesh = new THREE.Mesh(this.cardHitGeo, this.claspHitMat);
+    cardHitMesh.position.set(0, 0.05, 0.03);
+    cardHitMesh.userData = { hitType: 'person', personId: person.id } satisfies HitUserData;
+    cardGroup.add(cardHitMesh);
+
     return {
       personId: person.id,
       personRef: person,
@@ -1047,13 +1148,7 @@ export class HeirloomScene {
       matBoardMat,
       portraitMat,
       nameplateMat,
-      interactiveMeshes: [
-        backingMesh,
-        bezelMesh,
-        matBoardMesh,
-        portraitMesh,
-        nameplateMesh,
-      ],
+      interactiveMeshes: [cardHitMesh, nameplateMesh],
       targetPos: new THREE.Vector3(layoutNode.position.x, layoutNode.position.y, layoutNode.position.z),
       currentPos: spawnPos,
       targetScale: 1,
@@ -1297,7 +1392,7 @@ export class HeirloomScene {
       this.controls.minAzimuthAngle = -limits.maxAzimuth;
       this.controls.maxAzimuthAngle = limits.maxAzimuth;
       this.controls.minPolarAngle = limits.minPolar;
-      this.controls.maxPolarAngle = limits.maxPolar - THREE.MathUtils.degToRad(2);
+      this.controls.maxPolarAngle = limits.maxPolar;
 
       // Progressive edge friction: slows rotation smoothly approaching ±45° boundaries (never 360°)
       this.offsetTmp.copy(this.camera.position).sub(this.controls.target);
@@ -1308,10 +1403,14 @@ export class HeirloomScene {
       const cushionT = Math.max(0, (boundaryRatio - 0.6) / 0.4);
       this.controls.rotateSpeed = 0.54 * (1 - 0.78 * cushionT * cushionT);
     } else {
-      this.controls.minAzimuthAngle = 0;
-      this.controls.maxAzimuthAngle = 0;
-      this.controls.minPolarAngle = Math.PI / 2 - CINEMATIC_TILT_RAD;
-      this.controls.maxPolarAngle = Math.PI / 2 - CINEMATIC_TILT_RAD;
+      // Lock azimuth and polar angles to the camera's current orientation so OrbitControls
+      // never triggers unprompted tilting or orbital rotation while in manual zoom / planar pan mode.
+      this.offsetTmp.copy(this.camera.position).sub(this.controls.target);
+      this.sphericalTmp.setFromVector3(this.offsetTmp);
+      this.controls.minAzimuthAngle = this.sphericalTmp.theta;
+      this.controls.maxAzimuthAngle = this.sphericalTmp.theta;
+      this.controls.minPolarAngle = this.sphericalTmp.phi;
+      this.controls.maxPolarAngle = this.sphericalTmp.phi;
     }
 
     if (this.lastAppliedNavMode !== limits.mode) {
@@ -1368,7 +1467,7 @@ export class HeirloomScene {
   private emitCameraStateIfChanged(force = false): void {
     if (!this.callbacks.onCameraStateChange) return;
     const now = performance.now();
-    if (!force && now - this.lastHudEmitMs < 60) return;
+    if (!force && now - this.lastHudEmitMs < 100) return;
     const state = this.getCameraState();
     const sig = `${Math.round(state.zoomNormalized * 200)}:${state.mode}:${state.tiltDegrees}:${state.azimuthDegrees}`;
     if (!force && sig === this.lastHudSig) return;
@@ -1384,6 +1483,7 @@ export class HeirloomScene {
   public focusOnPerson(
     personId: string,
     zoomNormalized: number = TIER2_PORTRAIT_ZOOM_NORMALIZED,
+    options?: FocusPersonOptions,
   ): void {
     const layout = this.currentLayout;
     const node = layout?.nodes[personId];
@@ -1402,11 +1502,28 @@ export class HeirloomScene {
       this.controls.minDistance,
       this.controls.maxDistance,
     );
-    const isMobileStacked = (this.container.clientWidth || window.innerWidth) <= 768;
-    const drawerOffsetX = this.drawerOpen && !isMobileStacked ? desiredDist * 0.114 : 0;
+
+    if (options?.eyeLevel) {
+      const target = new THREE.Vector3(node.position.x, node.position.y, node.position.z);
+      const endPos = new THREE.Vector3(target.x, target.y, target.z + desiredDist);
+      this.startCameraFlight(endPos, target, 0.52);
+      return;
+    }
+
+    if (options?.preservePitch || options?.centerDirectly) {
+      const { target, endPos } = computePreservedPitchFocusPose(
+        node.position,
+        this.camera.position,
+        this.controls.target,
+        desiredDist,
+      );
+      this.startCameraFlight(endPos, target, 0.52);
+      return;
+    }
+
     const target = new THREE.Vector3(
-      node.position.x + drawerOffsetX,
-      node.position.y - 0.15,
+      node.position.x,
+      node.position.y,
       node.position.z,
     );
 
@@ -1450,31 +1567,25 @@ export class HeirloomScene {
     this.joystickInput = { x: 0, y: 0 };
     this.zoomTargetDistance = null;
 
-    const { center, minX, maxX, minY, maxY } = layout.bounds;
-    const dx = maxX - minX;
-    const dy = maxY - minY;
-    const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const { center } = layout.bounds;
     const isMobileStacked = (this.container.clientWidth || window.innerWidth) <= 768;
 
-    // Framing: tree fills ~75% of viewport; overview threshold tracks 94% of this distance so zooming in immediately engages Pan Only
-    const fitH = (dy + 2.8) / (2 * Math.tan(fovRad / 2));
-    const fitW = (dx + 3.8) / (2 * Math.tan(fovRad / 2) * Math.max(0.65, this.camera.aspect));
-    const dist = THREE.MathUtils.clamp(
-      Math.max(16.6, Math.max(fitH, fitW) * 1.05),
-      this.controls.minDistance,
-      this.controls.maxDistance,
+    const maxZoomOutDist = computeFullExtentsDistance(
+      layout.bounds,
+      this.camera.fov,
+      this.camera.aspect,
+      this.drawerOpen,
+      isMobileStacked,
     );
+    this.controls.maxDistance = maxZoomOutDist;
+    const dist = maxZoomOutDist;
     this.overviewBaselineDist = dist;
     const drawerShiftX =
       this.drawerOpen && !isMobileStacked ? Math.min(2.8, dist * 0.10) : 0;
 
-    const target = new THREE.Vector3(center.x + drawerShiftX, center.y - 0.1, center.z);
-    // Subtle 12° natural 3D perspective elevation centered straight-on horizontally
-    const endPos = new THREE.Vector3(
-      target.x,
-      target.y + Math.sin(DEFAULT_PERSPECTIVE_TILT_RAD) * dist,
-      target.z + Math.cos(DEFAULT_PERSPECTIVE_TILT_RAD) * dist,
-    );
+    const target = new THREE.Vector3(center.x + drawerShiftX, center.y, center.z);
+    // Eye-level straight-on overview centered on the tree
+    const endPos = new THREE.Vector3(target.x, target.y, target.z + dist);
     this.startCameraFlight(endPos, target, 0.65);
   }
 
@@ -1485,6 +1596,7 @@ export class HeirloomScene {
   public zoomBy(factor: number): void {
     this.flightActive = false;
     this.manualCameraAdjusted = true;
+    this.flatPanEngaged = true;
     this.tieredStage = 0;
     this.tieredTargetPersonId = null;
     const currentDist = this.camera.position.distanceTo(this.controls.target);
@@ -1493,13 +1605,13 @@ export class HeirloomScene {
       this.controls.minDistance,
       this.controls.maxDistance,
     );
-    this.flatPanEngaged = nextDist < this.getEffectiveOverviewThreshold();
     this.zoomTargetDistance = nextDist;
   }
 
   public setZoomNormalized(norm: number): void {
     this.flightActive = false;
     this.manualCameraAdjusted = true;
+    this.flatPanEngaged = true;
     this.tieredStage = 0;
     this.tieredTargetPersonId = null;
     const nextDist = zoomNormalizedToDistance(
@@ -1507,7 +1619,6 @@ export class HeirloomScene {
       this.controls.minDistance,
       this.controls.maxDistance,
     );
-    this.flatPanEngaged = nextDist < this.getEffectiveOverviewThreshold();
     this.zoomTargetDistance = nextDist;
   }
 
@@ -1608,32 +1719,31 @@ export class HeirloomScene {
     this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
+    this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
-    const targets: THREE.Object3D[] = [];
+    const targets = this.raycastTargets;
+    targets.length = 0;
+
     for (const visual of this.personVisuals.values()) {
-      // Virtualized raycast: skip nodes culled outside active viewport
       if (visual.leaving || !visual.inViewport || !visual.group.visible) continue;
-      for (const mesh of visual.interactiveMeshes) {
-        if (mesh.visible && mesh.parent?.visible !== false) {
+      for (let i = 0; i < visual.interactiveMeshes.length; i += 1) {
+        const mesh = visual.interactiveMeshes[i];
+        if (mesh.visible) {
           targets.push(mesh);
         }
       }
     }
     for (const uVisual of this.unionVisuals.values()) {
-      if (!uVisual.leaving && uVisual.group.visible) {
-        if (uVisual.claspMesh) {
-          targets.push(uVisual.claspMesh);
-          targets.push(...uVisual.claspMesh.children);
-        }
-        if (uVisual.bridgeMesh) targets.push(uVisual.bridgeMesh);
-        if (uVisual.stemMesh) targets.push(uVisual.stemMesh);
-        for (const entry of uVisual.childSplines.values()) {
-          if (entry.mesh.visible) targets.push(entry.mesh);
+      if (!uVisual.leaving && uVisual.group.visible && uVisual.claspMesh) {
+        const claspChildren = uVisual.claspMesh.children;
+        for (let i = 0; i < claspChildren.length; i += 1) {
+          targets.push(claspChildren[i]);
         }
       }
     }
 
+    if (targets.length === 0) return null;
     const hits = this.raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return null;
     return (hits[0].object.userData as HitUserData) ?? null;
@@ -1671,9 +1781,11 @@ export class HeirloomScene {
   }
 
   private handlePointerMove(e: PointerEvent): void {
-    if (this.isPointerOrbiting) return;
+    if (this.isPointerOrbiting || this.flightActive || this.panMomentum.lengthSq() > 0.0004) {
+      return;
+    }
     const now = performance.now();
-    if (now - this.lastHoverRaycastMs < 32) return;
+    if (now - this.lastHoverRaycastMs < 48) return;
     this.lastHoverRaycastMs = now;
     const hit = this.raycastHit(e.clientX, e.clientY);
     this.hoveredHit = hit;
@@ -1692,7 +1804,7 @@ export class HeirloomScene {
       e.clientX - this.pointerDownClient.x,
       e.clientY - this.pointerDownClient.y,
     );
-    if (travel > 6) {
+    if (travel > 5) {
       if (!this.controls.enableRotate || e.button === 1 || e.button === 2) {
         this.manualCameraAdjusted = true;
         this.tieredStage = 0;
@@ -1713,6 +1825,9 @@ export class HeirloomScene {
         this.callbacks.onClearFocus?.();
         return;
       case 'reset-overview':
+        this.tieredStage = outcome.nextStage;
+        this.tieredTargetPersonId = outcome.nextTargetPersonId;
+        this.callbacks.onClearFocus?.();
         this.fitAll();
         return;
       case 'select-union':
@@ -1865,14 +1980,25 @@ export class HeirloomScene {
     this.lastTime = now;
 
     const camDistBefore = this.camera.position.distanceTo(this.controls.target);
+    const currentNavLimits = computeCameraLimitsForDistance(
+      this.zoomTargetDistance ?? camDistBefore,
+      this.flatPanEngaged,
+      this.getEffectiveOverviewThreshold(),
+    );
 
-    // Smooth camera-aligned 2D pan for both wheel inertia and interactive HUD joystick
+    // Smooth camera-aligned 2D pan for both wheel inertia and interactive HUD joystick.
+    // In manual zoom / locked planar mode, restrict panning strictly to linear world X and Y axes.
     const hasJoystick =
       Math.abs(this.joystickInput.x) > 0.015 || Math.abs(this.joystickInput.y) > 0.015;
     if (this.panMomentum.lengthSq() > 1e-8 || hasJoystick) {
-      this.camera.updateMatrixWorld();
-      this.panRightAxis.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
-      this.panUpAxis.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+      if (!currentNavLimits.rotationEnabled) {
+        this.panRightAxis.set(1, 0, 0);
+        this.panUpAxis.set(0, 1, 0);
+      } else {
+        this.camera.updateMatrixWorld();
+        this.panRightAxis.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+        this.panUpAxis.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+      }
 
       let deltaRight = 0;
       let deltaUp = 0;
@@ -1899,46 +2025,24 @@ export class HeirloomScene {
       this.camera.position.addScaledVector(this.panUpAxis, deltaUp);
     }
 
-    // Smooth zoom and gentle straight-on leveling when zoomed past overview threshold
-    if (!this.flightActive) {
+    // Smooth zoom without unprompted pitch/tilt restoration
+    if (!this.flightActive && this.zoomTargetDistance !== null) {
       this.offsetTmp.copy(this.camera.position).sub(this.controls.target);
       this.sphericalTmp.setFromVector3(this.offsetTmp);
 
-      const targetDist = this.zoomTargetDistance ?? camDistBefore;
-      const limits = computeCameraLimitsForDistance(
-        targetDist,
-        this.flatPanEngaged,
-        this.getEffectiveOverviewThreshold(),
+      const blend = 1 - Math.exp(-12 * navDt);
+      const nextDist = THREE.MathUtils.lerp(
+        this.sphericalTmp.radius,
+        this.zoomTargetDistance,
+        blend,
       );
-      const lockedFlat = !limits.rotationEnabled;
-      const targetPhi = Math.PI / 2 - CINEMATIC_TILT_RAD;
-      const needsAngleRestore =
-        lockedFlat &&
-        (Math.abs(this.sphericalTmp.theta) > 0.001 ||
-          Math.abs(this.sphericalTmp.phi - targetPhi) > 0.001);
 
-      if (this.zoomTargetDistance !== null || needsAngleRestore) {
-        const blend = 1 - Math.exp(-12 * navDt);
-        const nextDist =
-          this.zoomTargetDistance !== null
-            ? THREE.MathUtils.lerp(this.sphericalTmp.radius, this.zoomTargetDistance, blend)
-            : this.sphericalTmp.radius;
+      this.sphericalTmp.radius = nextDist;
+      this.offsetTmp.setFromSpherical(this.sphericalTmp);
+      this.camera.position.copy(this.controls.target).add(this.offsetTmp);
 
-        if (needsAngleRestore) {
-          this.sphericalTmp.theta = THREE.MathUtils.lerp(this.sphericalTmp.theta, 0, blend);
-          this.sphericalTmp.phi = THREE.MathUtils.lerp(this.sphericalTmp.phi, targetPhi, blend);
-        }
-
-        this.sphericalTmp.radius = nextDist;
-        this.offsetTmp.setFromSpherical(this.sphericalTmp);
-        this.camera.position.copy(this.controls.target).add(this.offsetTmp);
-
-        if (
-          this.zoomTargetDistance !== null &&
-          Math.abs(nextDist - this.zoomTargetDistance) < 0.02
-        ) {
-          this.zoomTargetDistance = null;
-        }
+      if (Math.abs(nextDist - this.zoomTargetDistance) < 0.02) {
+        this.zoomTargetDistance = null;
       }
     }
 
@@ -1972,7 +2076,13 @@ export class HeirloomScene {
     } else {
       const postDist = this.camera.position.distanceTo(this.controls.target);
       this.applyNavigationLimitsForDistance(postDist);
+      const prevTargetZ = this.controls.target.z;
       this.controls.update();
+      if (!this.controls.enableRotate && Math.abs(this.controls.target.z - prevTargetZ) > 1e-6) {
+        const dz = prevTargetZ - this.controls.target.z;
+        this.controls.target.z = prevTargetZ;
+        this.camera.position.z += dz;
+      }
     }
 
     this.clampCameraAboveTerrain();
@@ -2219,6 +2329,7 @@ export class HeirloomScene {
     this.matBoardGeo.dispose();
     this.portraitPlaneGeo.dispose();
     this.nameplatePlaneGeo.dispose();
+    this.cardHitGeo.dispose();
     this.claspGeo.dispose();
     this.claspHitGeo.dispose();
     this.claspHitMat.dispose();

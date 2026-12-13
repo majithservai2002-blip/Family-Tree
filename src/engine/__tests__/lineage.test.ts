@@ -15,8 +15,11 @@ import {
   TIER2_PORTRAIT_ZOOM_NORMALIZED,
   computeCameraLimitsForDistance,
   computeFrustumVisibleIds,
+  computeFullExtentsDistance,
+  computePreservedPitchFocusPose,
   computeTiltAngleForDistance,
   distanceToZoomNormalized,
+  resolveSpacebarAction,
   resolveTieredSceneClick,
   zoomNormalizedToDistance,
 } from '../../scene/HeirloomScene';
@@ -44,7 +47,11 @@ import {
   getLocalTamilTransliterations,
   whitelistUnicodeTamil,
 } from '../../services/transliterationService';
-import { validateBirthPassingChronology } from '../dateValidation';
+import {
+  formatDateMaskInput,
+  formatLocalizedFullDate,
+  validateBirthPassingChronology,
+} from '../dateValidation';
 import { validateCrossLingualPair, validatePersonDraftLinguisticSync } from '../linguisticValidation';
 import { computeLineageLayout, LAYOUT_CONSTANTS } from '../layout3d';
 import {
@@ -54,6 +61,7 @@ import {
   addSibling,
   addSpouse,
   computeActiveBranchSets,
+  computeFocusedChainIds,
   computeKinshipLabel,
   computeLineageSets,
   computeRepresentativeBranchScope,
@@ -75,6 +83,8 @@ import {
   linkExistingSpouse,
   searchProfilesByIndividualAndFather,
   seedInitialRevealedIds,
+  syncSpousesGender,
+  updatePersonProfile,
 } from '../lineageGraph';
 import {
   applySubmissionToArchive,
@@ -1141,8 +1151,8 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
       zoomNormalized: 0.45,
     });
 
-    // 2. State Isolation while at 45% zoom (Stage 1):
-    // 2a. Clicking text label (same or adjacent node) preserves Stage 1 state
+    // 2. Interactive Switching & Label Clicks while at 45% zoom (Stage 1):
+    // 2a. Clicking text label on same node zooms to Stage 2 just like clicking the portrait
     expect(
       resolveTieredSceneClick({
         hitType: 'label',
@@ -1152,7 +1162,7 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
         focusedPersonId: 'p_julian',
         isOverviewAutoZoomActive: false,
       }).action,
-    ).toBe('preserve-state');
+    ).toBe('zoom-stage-2');
 
     // 2b. Clicking connecting line or union clasp preserves Stage 1 state
     expect(
@@ -1174,7 +1184,7 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
       }).action,
     ).toBe('preserve-state');
 
-    // 2c. Clicking a DIFFERENT node while at 45% zoom preserves Stage 1 on p_julian
+    // 2c. Clicking a DIFFERENT node (e.g. spouse/adjacent banner) while at 45% zoom switches focus to that node
     expect(
       resolveTieredSceneClick({
         hitType: 'person',
@@ -1183,11 +1193,26 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
         tieredTargetPersonId: 'p_julian',
         focusedPersonId: 'p_julian',
         isOverviewAutoZoomActive: false,
+      }),
+    ).toEqual({
+      action: 'zoom-stage-1',
+      personId: 'p_naomi',
+      nextStage: 1,
+      nextTargetPersonId: 'p_naomi',
+      zoomNormalized: TIER1_FOCUS_ZOOM_NORMALIZED,
+    });
+    expect(
+      resolveTieredSceneClick({
+        hitType: 'label',
+        personId: 'p_naomi',
+        tieredStage: 1,
+        tieredTargetPersonId: 'p_julian',
+        focusedPersonId: 'p_julian',
+        isOverviewAutoZoomActive: false,
       }).action,
-    ).toBe('preserve-state');
+    ).toBe('zoom-stage-1');
 
-    // 2d. Reverse Step-Down Mechanics on empty space vs non-empty preservation:
-    // - At 76% (Stage 2), clicking empty space steps back to 45% (Stage 1) keeping focus on p_julian
+    // 2d. Empty space step-down & full zoom-out shortcut (never zooms when already at full zoom-out):
     expect(
       resolveTieredSceneClick({
         hitType: 'empty',
@@ -1202,9 +1227,9 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
       personId: 'p_julian',
       nextStage: 1,
       nextTargetPersonId: 'p_julian',
-      zoomNormalized: 0.45,
+      zoomNormalized: TIER1_FOCUS_ZOOM_NORMALIZED,
     });
-    // - At 76%, clicking text labels or connecting lines does NOT trigger reverse zoom
+    // - At 76%, clicking text labels opens modal for the focused node; clicking connecting lines preserves state
     expect(
       resolveTieredSceneClick({
         hitType: 'label',
@@ -1215,7 +1240,7 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
         isOverviewAutoZoomActive: false,
         currentZoomNormalized: 0.76,
       }).action,
-    ).toBe('preserve-state');
+    ).toBe('open-modal');
     expect(
       resolveTieredSceneClick({
         hitType: 'connector',
@@ -1226,7 +1251,7 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
         currentZoomNormalized: 0.76,
       }).action,
     ).toBe('preserve-state');
-    // - At 45% (Stage 1), clicking empty space triggers Reset & Center to full overview
+    // - At 45% (Stage 1), clicking empty space closes focus & zooms out to full overview
     expect(
       resolveTieredSceneClick({
         hitType: 'empty',
@@ -1241,7 +1266,7 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
       nextStage: 0,
       nextTargetPersonId: null,
     });
-    // - Manual ~76% zoom on focused node also steps down to 45% on empty click
+    // - Manual ~76% zoom on focused node steps down to 45% on empty click
     expect(
       resolveTieredSceneClick({
         hitType: 'empty',
@@ -1252,6 +1277,17 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
         currentZoomNormalized: 0.76,
       }).action,
     ).toBe('step-down-stage-1');
+    // - Already at full zoom-out (zoomPct < 30): empty space click only clears focus without zooming
+    expect(
+      resolveTieredSceneClick({
+        hitType: 'empty',
+        tieredStage: 0,
+        tieredTargetPersonId: null,
+        focusedPersonId: 'p_julian',
+        isOverviewAutoZoomActive: false,
+        currentZoomNormalized: 0.05,
+      }).action,
+    ).toBe('clear-focus');
     // - Clicking empty canvas in Overview still clears focus cleanly
     expect(
       resolveTieredSceneClick({
@@ -1297,8 +1333,8 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
       nextTargetPersonId: 'p_julian',
     });
 
-    // 5. Manual Camera Positioning (Stage 0, zoomed/panned manually):
-    // - Clicking unselected node highlights in-place without overriding zoom
+    // 5. Consistent Node-Centered Focus (even after manual pan/zoom):
+    // - Clicking any node smoothly centers camera onto that node's coordinates
     expect(
       resolveTieredSceneClick({
         hitType: 'person',
@@ -1309,7 +1345,7 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
         isOverviewAutoZoomActive: false,
         currentZoomNormalized: 0.45,
       }).action,
-    ).toBe('select-in-place');
+    ).toBe('zoom-stage-1');
 
     // - After moving/panning at 45% (or < 76%), clicking the SAME focused node MUST NOT open modal;
     //   below 45% steps to 45%, 45%-75% steps to 76%, and only >= 76% opens Chronicle modal.
@@ -1392,5 +1428,143 @@ describe('Date Chronology Validation, Real-Time Tamil Transliteration & Deletion
     expect(state.playing).toBe(false);
     await expect(toggleEntrySoundMute()).resolves.toBe(true);
     expect(() => clearCustomEntrySound()).not.toThrow();
+  });
+
+  it('enforces node-centric spacebar states, manual zoom rotation lock, preserved pitch, and full-extents reset', () => {
+    // 1. Sequential Spacebar states:
+    // State 1 (Single Press) with selected node -> immediate node focus
+    const press1 = resolveSpacebarAction({
+      hasFocusedPerson: true,
+      nowMs: 1000,
+      lastSpacePressMs: 0,
+    });
+    expect(press1.action).toBe('focus-node');
+    expect(press1.nextLastSpacePressMs).toBe(1000);
+
+    // State 2 (Double Press within window) -> unlock overview reset
+    const press2 = resolveSpacebarAction({
+      hasFocusedPerson: true,
+      nowMs: 1220,
+      lastSpacePressMs: press1.nextLastSpacePressMs,
+    });
+    expect(press2.action).toBe('reset-overview');
+    expect(press2.nextLastSpacePressMs).toBe(0);
+
+    // State 2 (Second Press after delay while already focused by Spacebar) -> unlock overview reset
+    const press2Delayed = resolveSpacebarAction({
+      hasFocusedPerson: true,
+      nowMs: 3500,
+      lastSpacePressMs: 1000,
+      isAlreadyFocusedBySpacebar: true,
+    });
+    expect(press2Delayed.action).toBe('reset-overview');
+    expect(press2Delayed.nextLastSpacePressMs).toBe(0);
+
+    // Press after window expires on a fresh selection -> State 1 again
+    const pressAfterDelay = resolveSpacebarAction({
+      hasFocusedPerson: true,
+      nowMs: 2000,
+      lastSpacePressMs: 1000,
+      isAlreadyFocusedBySpacebar: false,
+    });
+    expect(pressAfterDelay.action).toBe('focus-node');
+
+    // Straight flat layout: z === 0 and x === flatX (no 3D arc curve or overlap)
+    const sample = createSampleHeirloomArchive();
+    const visibleAll = computeVisibleSubgraph(sample, 'complete', 'p_julian', new Set());
+    const straightLayout = computeLineageLayout(sample, visibleAll);
+    for (const node of Object.values(straightLayout.nodes)) {
+      expect(node.position.z).toBe(0);
+      expect(node.position.x).toBeCloseTo(node.flatX, 5);
+    }
+
+    // Intelligent collapse: computeFocusedChainIds keeps direct chain & immediate siblings,
+    // collapsing unrelated sibling descendants (e.g., Clara's child Milo when focusing Julian, or Sebastian's children when focusing Clara)
+    const claraChain = computeFocusedChainIds(sample, 'p_clara');
+    expect(claraChain.has('p_clara')).toBe(true);
+    expect(claraChain.has('p_julian')).toBe(true);
+    expect(claraChain.has('p_naomi')).toBe(true);
+    expect(claraChain.has('p_marcus')).toBe(true);
+    expect(claraChain.has('p_milo')).toBe(true);
+    expect(claraChain.has('p_sebastian')).toBe(true); // immediate sibling
+    expect(claraChain.has('p_theo')).toBe(false); // sibling's child collapsed
+    expect(claraChain.has('p_linnea')).toBe(false); // sibling's child collapsed
+
+    // 5. Husband/wife complementary gender sync: setting one side to male sets spouse to female, and vice versa
+    const julianUpdated = updatePersonProfile(
+      sample,
+      'p_julian',
+      { name: sample.people['p_julian'].name, gender: 'female', isLiving: true },
+      'admin',
+    );
+    const syncedToMaleSpouse = syncSpousesGender(julianUpdated, 'p_julian', 'female', 'admin');
+    expect(syncedToMaleSpouse.people['p_julian'].gender).toBe('female');
+    expect(syncedToMaleSpouse.people['p_naomi'].gender).toBe('male');
+
+    const julianBackToMale = updatePersonProfile(
+      syncedToMaleSpouse,
+      'p_julian',
+      { name: syncedToMaleSpouse.people['p_julian'].name, gender: 'male', isLiving: true },
+      'admin',
+    );
+    const syncedBackToFemaleSpouse = syncSpousesGender(julianBackToMale, 'p_julian', 'male', 'admin');
+    expect(syncedBackToFemaleSpouse.people['p_julian'].gender).toBe('male');
+    expect(syncedBackToFemaleSpouse.people['p_naomi'].gender).toBe('female');
+
+    // 6. Structured DD-MM-YYYY date mask & localized full-month display
+    expect(formatDateMaskInput('19091949')).toBe('19-09-1949');
+    expect(formatDateMaskInput('19abc09xyz1949')).toBe('19-09-1949');
+    expect(formatDateMaskInput('1909')).toBe('19-09');
+    expect(formatLocalizedFullDate('19-09-1949', 'en')).toBe('19 September 1949');
+    expect(formatLocalizedFullDate('19-09-1949', 'ta')).toBe('19 செப்டம்பர் 1949');
+
+    // No selected node -> overview reset
+    const pressNoFocus = resolveSpacebarAction({
+      hasFocusedPerson: false,
+      nowMs: 3000,
+      lastSpacePressMs: 0,
+    });
+    expect(pressNoFocus.action).toBe('reset-overview');
+
+    // 2. Manual zoom / flat planar pan locks out 45-degree tilt and orbital rotation even at overview distances
+    const manualZoomLimits = computeCameraLimitsForDistance(28, true, 16);
+    expect(manualZoomLimits.mode).toBe('branch');
+    expect(manualZoomLimits.rotationEnabled).toBe(false);
+    expect(manualZoomLimits.maxAzimuth).toBe(0);
+
+    // 3. Preserved pitch focus frames directly on node coordinates without altering pitch or azimuth
+    const currentTarget = new THREE.Vector3(0, 0, 0);
+    const currentSpherical = new THREE.Spherical(24, THREE.MathUtils.degToRad(68), THREE.MathUtils.degToRad(18));
+    const currentCamPos = new THREE.Vector3().setFromSpherical(currentSpherical).add(currentTarget);
+    const nodePos = { x: 12.5, y: -4.2, z: 0.72 };
+    const pose = computePreservedPitchFocusPose(nodePos, currentCamPos, currentTarget, 12.2);
+
+    expect(pose.target.x).toBeCloseTo(12.5, 5);
+    expect(pose.target.y).toBeCloseTo(-4.2, 5);
+    expect(pose.target.z).toBeCloseTo(0.72, 5);
+    const resultSpherical = new THREE.Spherical().setFromVector3(pose.endPos.clone().sub(pose.target));
+    expect(resultSpherical.radius).toBeCloseTo(12.2, 5);
+    expect(resultSpherical.phi).toBeCloseTo(currentSpherical.phi, 5);
+    expect(resultSpherical.theta).toBeCloseTo(currentSpherical.theta, 5);
+
+    // 4. Full extents zoom-out expands beyond 32.0 for wide trees and ensures full visibility
+    const smallTreeDist = computeFullExtentsDistance(
+      { minX: -5, maxX: 5, minY: -3, maxY: 3 },
+      34,
+      16 / 9,
+      false,
+      false,
+    );
+    expect(smallTreeDist).toBeGreaterThanOrEqual(32);
+
+    const wideTreeDist = computeFullExtentsDistance(
+      { minX: -30, maxX: 30, minY: -12, maxY: 12 },
+      34,
+      16 / 9,
+      true,
+      false,
+    );
+    expect(wideTreeDist).toBeGreaterThan(smallTreeDist);
+    expect(wideTreeDist).toBeGreaterThan(50);
   });
 });

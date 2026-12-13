@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Languages, Link2, Lock, ShieldCheck, Trash2, UserPlus, X } from 'lucide-react';
-import { validateBirthPassingChronology } from '../engine/dateValidation';
+import {
+  formatDateMaskInput,
+  validateBirthPassingChronology,
+} from '../engine/dateValidation';
 import {
   validateCrossLingualPair,
   validatePersonDraftLinguisticSync,
@@ -10,6 +13,7 @@ import {
   formatFullName,
   formatLifespan,
   getInitials,
+  getOppositeBinaryGender,
   getParentsOf,
   getSiblingsOf,
   isAncestorOf,
@@ -35,7 +39,6 @@ import {
 import { getPrivatePhone } from '../storage/archiveDb';
 import type {
   FamilyArchive,
-  GenderCode,
   LanguageCode,
   Person,
   PersonDraft,
@@ -46,6 +49,7 @@ import type {
   UserSession,
 } from '../types/lineage';
 import type { RelativeActionMode } from './DossierDrawer';
+import { GenderTickBox } from './GenderTickBox';
 import { PortraitFramingStudio } from './PortraitFramingStudio';
 import { PortraitThumb } from './PortraitThumb';
 import { TransliteratedInput } from './TransliteratedInput';
@@ -230,15 +234,28 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
   const alreadyHasOneParent = Boolean(
     existingParentUnion && existingParentUnion.partnerIds.length === 1,
   );
+  const existingSingleParent =
+    alreadyHasOneParent && existingParentUnion?.partnerIds[0]
+      ? archive.people[existingParentUnion.partnerIds[0]]
+      : undefined;
+  const singleRemainingIsMother =
+    alreadyHasOneParent && existingSingleParent?.gender === 'male';
 
   const [tab, setTab] = useState<'create' | 'link'>('create');
-  const [draft, setDraft] = useState<PersonDraft>(() =>
-    existingPerson ? draftFromPerson(existingPerson) : emptyDraft(),
-  );
+  const [draft, setDraft] = useState<PersonDraft>(() => {
+    if (existingPerson) return draftFromPerson(existingPerson);
+    const base = emptyDraft();
+    if (mode.kind === 'add-spouse' && anchorPerson) {
+      const opposite = getOppositeBinaryGender(anchorPerson.gender);
+      if (opposite) base.gender = opposite;
+    } else if (mode.kind === 'add-parents') {
+      base.gender = singleRemainingIsMother ? 'female' : 'male';
+    }
+    return base;
+  });
   const [manualTamilFields, setManualTamilFields] = useState<Set<TranslatableField>>(
     () => new Set(),
   );
-  const [manualSecondParentTa, setManualSecondParentTa] = useState(false);
   const [manualUnionLocTa, setManualUnionLocTa] = useState(false);
   const [dateTouched, setDateTouched] = useState(false);
   const [loadedPhoneRecord, setLoadedPhoneRecord] = useState<PrivatePhoneRecord | undefined>(
@@ -271,7 +288,13 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
   const [includeSecondParent, setIncludeSecondParent] = useState(
     mode.kind === 'add-parents' && !alreadyHasOneParent,
   );
-  const [secondParentDraft, setSecondParentDraft] = useState<PersonDraft>(() => emptyDraft());
+  const [secondParentDraft, setSecondParentDraft] = useState<PersonDraft>(() => {
+    const base = emptyDraft();
+    if (mode.kind === 'add-parents') {
+      base.gender = 'female';
+    }
+    return base;
+  });
 
   const [unionKind, setUnionKind] = useState<UnionKind>('marriage');
   const [unionStartYear, setUnionStartYear] = useState<string>('');
@@ -590,67 +613,12 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
     });
   };
 
-  const handleSecondParentTamilBufferTyping = (buffer: string, prevBuffer = '') => {
-    const currentTa = getDualValue(secondParentDraft, 'name', 'ta');
-    const currentEn = getDualValue(secondParentDraft, 'name', 'en');
-    if (prevBuffer === '' && buffer.length > 0) {
-      committedEnPrefixRef.current.secondParentName = currentTa.trim() ? currentEn.trim() : '';
-    }
-    const baseEn = committedEnPrefixRef.current.secondParentName ?? '';
-    const formattedWord = /^[a-z]/.test(buffer)
-      ? buffer.charAt(0).toUpperCase() + buffer.slice(1)
-      : buffer;
-    const nextEn = buffer
-      ? baseEn
-        ? `${baseEn} ${formattedWord}`.trim()
-        : formattedWord
-      : baseEn;
-    setSecondParentDraft((prev) => withDualFieldUpdate(prev, 'name', 'en', nextEn));
-  };
-
-  const handleSecondParentTamilCommit = (taWord: string, latinWord: string) => {
-    const enResolved = resolveCommittedEnglishWord(taWord, latinWord, 'name');
-    const baseEn = committedEnPrefixRef.current.secondParentName ?? '';
-    const nextEn = baseEn ? `${baseEn} ${enResolved}`.trim() : enResolved;
-    committedEnPrefixRef.current.secondParentName = nextEn;
-    setSecondParentDraft((prev) => withDualFieldUpdate(prev, 'name', 'en', nextEn));
-  };
-
-  const handleSecondParentTamilUpdate = (
-    val: string,
-    meta?: { fromLatinCommit?: boolean },
-  ) => {
-    setManualSecondParentTa(Boolean(val.trim()));
-    const reflectedEn =
-      !meta?.fromLatinCommit && val.trim() ? translateTamilToEnglish(val, 'name') : '';
-    if (!meta?.fromLatinCommit) {
-      if (val.trim() && reflectedEn) {
-        committedEnPrefixRef.current.secondParentName = reflectedEn;
-      } else if (!val.trim()) {
-        committedEnPrefixRef.current.secondParentName = '';
-      }
-    }
-    setSecondParentDraft((prev) => {
-      let next = withDualFieldUpdate(prev, 'name', 'ta', val);
-      if (!meta?.fromLatinCommit && reflectedEn) {
-        next = withDualFieldUpdate(next, 'name', 'en', reflectedEn);
-      }
-      return next;
-    });
-  };
-
-  const handleSecondParentEnglishUpdate = (val: string) => {
-    committedEnPrefixRef.current.secondParentName = val.trim();
-    setSecondParentDraft((prev) => {
-      let next = withDualFieldUpdate(prev, 'name', 'en', val);
-      if (val.trim()) {
-        const translatedTa = translateEnglishToTamil(val, 'name');
-        if (translatedTa && !manualSecondParentTa) {
-          next = withDualFieldUpdate(next, 'name', 'ta', translatedTa);
-        }
-      }
-      return next;
-    });
+  const toTranslationContext = (
+    field: TranslatableField,
+  ): 'name' | 'location' | 'occupation' | 'biography' => {
+    if (field === 'birthPlace' || field === 'restingPlace') return 'location';
+    if (field === 'epitaph') return 'biography';
+    return field;
   };
 
   const handleUnionLocBufferTyping = (buffer: string, prevBuffer = '') => {
@@ -700,6 +668,85 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
     if (val.trim() && !manualUnionLocTa) {
       const translated = translateEnglishToTamil(val, 'location');
       if (translated) setUnionLocationTa(translated);
+    }
+  };
+
+  const getSingleAutoFieldValue = (
+    targetDraft: PersonDraft,
+    field: TranslatableField,
+  ): string => {
+    const primary = getDualValue(targetDraft, field, lang);
+    if (primary) return primary;
+    const alt = getDualValue(targetDraft, field, lang === 'ta' ? 'en' : 'ta');
+    if (alt) return alt;
+    const scalar = targetDraft[field];
+    return typeof scalar === 'string' ? scalar : '';
+  };
+
+  const handleSingleAutoFieldChange = (
+    field: TranslatableField,
+    value: string,
+    target: 'primary' | 'secondParent' = 'primary',
+    meta?: { fromLatinCommit?: boolean },
+  ) => {
+    const ctx = toTranslationContext(field);
+    const detected = detectLanguage(value);
+    const taValue = detected === 'ta' ? value : translateEnglishToTamil(value, ctx);
+    const enValue = detected === 'ta' ? translateTamilToEnglish(value, ctx) : value;
+    const updater = (prev: PersonDraft): PersonDraft => {
+      const prevMap = prev.translations?.[field] ?? {};
+      const nextEn = meta?.fromLatinCommit ? prevMap.en ?? enValue : enValue;
+      const nextTa = detected === 'ta' ? value : taValue;
+      const nextTranslations: PersonTranslations = {
+        ...(prev.translations ?? {}),
+        [field]: { ta: nextTa, en: nextEn },
+      };
+      const scalar = (nextEn || '').trim() || (nextTa || '').trim();
+      return {
+        ...prev,
+        [field]: scalar,
+        translations: nextTranslations,
+      };
+    };
+    if (target === 'secondParent') {
+      setSecondParentDraft(updater);
+    } else {
+      setDraft(updater);
+    }
+  };
+
+  const handleSingleAutoFieldCommit = (
+    field: TranslatableField,
+    taWord: string,
+    latinWord: string,
+    target: 'primary' | 'secondParent' = 'primary',
+  ) => {
+    const enResolved = resolveCommittedEnglishWord(
+      taWord,
+      latinWord,
+      toTranslationContext(field),
+    );
+    const baseKey = target === 'secondParent' ? `secondParent_${field}` : field;
+    const baseEn = committedEnPrefixRef.current[baseKey] ?? '';
+    const nextEn = baseEn ? `${baseEn} ${enResolved}`.trim() : enResolved;
+    committedEnPrefixRef.current[baseKey] = nextEn;
+
+    const updater = (prev: PersonDraft): PersonDraft => {
+      const currentTa = (prev.translations?.[field]?.ta ?? '').trim();
+      const nextTranslations: PersonTranslations = {
+        ...(prev.translations ?? {}),
+        [field]: { ta: currentTa, en: nextEn },
+      };
+      return {
+        ...prev,
+        [field]: nextEn || currentTa,
+        translations: nextTranslations,
+      };
+    };
+    if (target === 'secondParent') {
+      setSecondParentDraft(updater);
+    } else {
+      setDraft(updater);
     }
   };
 
@@ -944,301 +991,488 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
               </div>
 
               <div className="editor-col-fields">
-                {/* Dual Unified Name Inputs — Tamil Primary First */}
-                <div className="bilingual-pair-box">
-                  <div className="section-header-row">
-                    <span className="section-label">{t.unifiedNameLabel}</span>
-                    <div className="editor-header-actions">
-                      {mode.kind === 'add-parents' && !alreadyHasOneParent && (
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          data-testid="quick-jump-parent2-btn"
-                          className="btn-sync-pill"
-                          onClick={() => {
-                            setIncludeSecondParent(true);
-                            requestAnimationFrame(() => {
-                              secondParentNameInputRef.current?.focus();
+                {mode.kind === 'add-parents' ? (
+                  <>
+                    {/* Father's Section: Father's Name + Gender + Birth Year + DOB (DD-MM-YYYY) */}
+                    <div className="bilingual-pair-box" data-testid="father-section">
+                      <label className="field">
+                        <span>
+                          {singleRemainingIsMother
+                            ? lang === 'ta'
+                              ? 'தாயார் பெயர்'
+                              : "Mother's Name"
+                            : lang === 'ta'
+                              ? 'தந்தை பெயர்'
+                              : "Father's Name"}
+                        </span>
+                        <TransliteratedInput
+                          dataTestId="input-name-ta"
+                          translitMode={lang === 'ta' ? 'inline-replace' : 'companion-suggest'}
+                          fieldContext="name"
+                          value={getSingleAutoFieldValue(draft, 'name')}
+                          placeholder={
+                            singleRemainingIsMother
+                              ? lang === 'ta'
+                                ? 'தாயார் பெயர்'
+                                : "Enter mother's name"
+                              : lang === 'ta'
+                                ? 'தந்தை பெயர்'
+                                : "Enter father's name"
+                          }
+                          invalid={Boolean(linguisticErrors.name)}
+                          onChange={(val, meta) =>
+                            handleSingleAutoFieldChange('name', val, 'primary', meta)
+                          }
+                          onCommitWithLatin={(ta, en) =>
+                            handleSingleAutoFieldCommit('name', ta, en, 'primary')
+                          }
+                          autoFocus
+                        />
+                      </label>
+                      {renderLinguisticError('name', 'name', (s) =>
+                        handleAcceptCompanionField('name', s),
+                      )}
+                      <div className="field-row field-row--3">
+                        <div className="field">
+                          <span>{t.genderLabel}</span>
+                          <GenderTickBox
+                            lang={lang}
+                            value={draft.gender}
+                            compact
+                            testIdPrefix="person-gender"
+                            onChange={(nextGender) => {
+                              setDraft({ ...draft, gender: nextGender });
+                              if (includeSecondParent) {
+                                const opposite = getOppositeBinaryGender(nextGender);
+                                if (opposite) {
+                                  setSecondParentDraft((prev) => ({ ...prev, gender: opposite }));
+                                }
+                              }
+                            }}
+                          />
+                        </div>
+                        <label className="field">
+                          <span>{t.birthYearLabel}</span>
+                          <input
+                            type="number"
+                            min={1000}
+                            max={2100}
+                            data-testid="input-birth-year"
+                            className={showDateChronologyError ? 'input--invalid' : undefined}
+                            value={draft.birthYear ?? ''}
+                            placeholder="1949"
+                            onBlur={() => setDateTouched(true)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Tab') setDateTouched(true);
+                            }}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                birthYear: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="field">
+                          <span>{t.birthDateLabel}</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={10}
+                            data-testid="input-birth-date"
+                            className={showDateChronologyError ? 'input--invalid' : undefined}
+                            value={draft.birthDate ?? ''}
+                            placeholder="DD-MM-YYYY"
+                            onBlur={() => setDateTouched(true)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Tab') setDateTouched(true);
+                            }}
+                            onChange={(e) => {
+                              const masked = formatDateMaskInput(e.target.value);
+                              const yearMatch = masked.match(/^\d{2}-\d{2}-(\d{4})$/);
+                              setDraft({
+                                ...draft,
+                                birthDate: masked,
+                                birthYear:
+                                  draft.birthYear ?? (yearMatch ? Number(yearMatch[1]) : undefined),
+                              });
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Mother's Section: Mother's Name + Gender + Birth Year */}
+                    {!alreadyHasOneParent && (
+                      <div className="subpanel-box" data-testid="mother-section">
+                        <div className="section-header-row">
+                          <label className="checkbox-label">
+                            <input
+                              type="checkbox"
+                              tabIndex={-1}
+                              checked={includeSecondParent}
+                              onChange={(e) => setIncludeSecondParent(e.target.checked)}
+                            />
+                            <span>{t.includeSecondParent}</span>
+                          </label>
+                        </div>
+
+                        {includeSecondParent && (
+                          <div className="subpanel-fields">
+                            <label className="field">
+                              <span>{lang === 'ta' ? 'தாயார் பெயர்' : "Mother's Name"}</span>
+                              <TransliteratedInput
+                                dataTestId="input-parent2-name-ta"
+                                translitMode={lang === 'ta' ? 'inline-replace' : 'companion-suggest'}
+                                fieldContext="name"
+                                inputElRef={secondParentNameInputRef}
+                                value={getSingleAutoFieldValue(secondParentDraft, 'name')}
+                                placeholder={lang === 'ta' ? 'தாயார் பெயர்' : "Enter mother's name"}
+                                invalid={Boolean(linguisticErrors.secondParentName)}
+                                onChange={(val, meta) =>
+                                  handleSingleAutoFieldChange('name', val, 'secondParent', meta)
+                                }
+                                onCommitWithLatin={(ta, en) =>
+                                  handleSingleAutoFieldCommit('name', ta, en, 'secondParent')
+                                }
+                              />
+                            </label>
+                            {renderLinguisticError('secondParentName', 'parent2-name', (s) => {
+                              setSecondParentDraft((prev) =>
+                                withDualFieldUpdate(prev, 'name', 'ta', s),
+                              );
+                            })}
+                            <div className="field-row field-row--2">
+                              <div className="field">
+                                <span>{t.genderLabel}</span>
+                                <GenderTickBox
+                                  lang={lang}
+                                  value={secondParentDraft.gender}
+                                  compact
+                                  testIdPrefix="second-parent-gender"
+                                  onChange={(nextGender) => {
+                                    setSecondParentDraft({
+                                      ...secondParentDraft,
+                                      gender: nextGender,
+                                    });
+                                    const opposite = getOppositeBinaryGender(nextGender);
+                                    if (opposite) {
+                                      setDraft((prev) => ({ ...prev, gender: opposite }));
+                                    }
+                                  }}
+                                />
+                              </div>
+                              <label className="field">
+                                <span>{t.birthYearLabel}</span>
+                                <input
+                                  type="number"
+                                  value={secondParentDraft.birthYear ?? ''}
+                                  placeholder="1952"
+                                  onChange={(e) =>
+                                    setSecondParentDraft({
+                                      ...secondParentDraft,
+                                      birthYear: e.target.value
+                                        ? Number(e.target.value)
+                                        : undefined,
+                                    })
+                                  }
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Vertical Birthplace Hierarchy: Father's Birthplace then Mother's Birthplace */}
+                    <div className="bilingual-pair-box" data-testid="parents-birthplace-section">
+                      <div className="field-row field-row--1">
+                        <label className="field">
+                          <span>
+                            {singleRemainingIsMother
+                              ? lang === 'ta'
+                                ? 'தாயார் பிறந்த ஊர்'
+                                : "Mother's Birthplace"
+                              : lang === 'ta'
+                                ? 'தந்தை பிறந்த ஊர்'
+                                : "Father's Birthplace"}
+                          </span>
+                          <TransliteratedInput
+                            dataTestId="input-location-ta"
+                            translitMode={lang === 'ta' ? 'inline-replace' : 'companion-suggest'}
+                            fieldContext="birthPlace"
+                            value={getSingleAutoFieldValue(draft, 'birthPlace')}
+                            placeholder={lang === 'ta' ? 'மதுரை, தமிழ்நாடு' : 'Madurai, Tamil Nadu'}
+                            invalid={Boolean(linguisticErrors.birthPlace)}
+                            onChange={(val, meta) =>
+                              handleSingleAutoFieldChange('birthPlace', val, 'primary', meta)
+                            }
+                            onCommitWithLatin={(ta, en) =>
+                              handleSingleAutoFieldCommit('birthPlace', ta, en, 'primary')
+                            }
+                          />
+                        </label>
+                        {!alreadyHasOneParent && includeSecondParent && (
+                          <label className="field">
+                            <span>{lang === 'ta' ? 'தாயார் பிறந்த ஊர்' : "Mother's Birthplace"}</span>
+                            <TransliteratedInput
+                              dataTestId="input-parent2-location"
+                              translitMode={lang === 'ta' ? 'inline-replace' : 'companion-suggest'}
+                              fieldContext="birthPlace"
+                              value={getSingleAutoFieldValue(secondParentDraft, 'birthPlace')}
+                              placeholder={lang === 'ta' ? 'மதுரை, தமிழ்நாடு' : 'Madurai, Tamil Nadu'}
+                              onChange={(val, meta) =>
+                                handleSingleAutoFieldChange('birthPlace', val, 'secondParent', meta)
+                              }
+                              onCommitWithLatin={(ta, en) =>
+                                handleSingleAutoFieldCommit('birthPlace', ta, en, 'secondParent')
+                              }
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Single-Box Occupation with Background Auto-Translation */}
+                    <div className="bilingual-pair-box" data-testid="parents-occupation-section">
+                      <div className="field-row field-row--1">
+                        <label className="field">
+                          <span>
+                            {singleRemainingIsMother
+                              ? lang === 'ta'
+                                ? 'தாயார் தொழில்'
+                                : "Mother's Occupation"
+                              : lang === 'ta'
+                                ? 'தந்தை தொழில்'
+                                : "Father's Occupation"}
+                          </span>
+                          <TransliteratedInput
+                            dataTestId="input-occupation-ta"
+                            translitMode={lang === 'ta' ? 'inline-replace' : 'companion-suggest'}
+                            fieldContext="occupation"
+                            value={getSingleAutoFieldValue(draft, 'occupation')}
+                            placeholder={t.occupationPlaceholder}
+                            invalid={Boolean(linguisticErrors.occupation)}
+                            onChange={(val, meta) =>
+                              handleSingleAutoFieldChange('occupation', val, 'primary', meta)
+                            }
+                            onCommitWithLatin={(ta, en) =>
+                              handleSingleAutoFieldCommit('occupation', ta, en, 'primary')
+                            }
+                          />
+                        </label>
+                        {!alreadyHasOneParent && includeSecondParent && (
+                          <label className="field">
+                            <span>{lang === 'ta' ? 'தாயார் தொழில்' : "Mother's Occupation"}</span>
+                            <TransliteratedInput
+                              dataTestId="input-parent2-occupation"
+                              translitMode={lang === 'ta' ? 'inline-replace' : 'companion-suggest'}
+                              fieldContext="occupation"
+                              value={getSingleAutoFieldValue(secondParentDraft, 'occupation')}
+                              placeholder={t.occupationPlaceholder}
+                              onChange={(val, meta) =>
+                                handleSingleAutoFieldChange('occupation', val, 'secondParent', meta)
+                              }
+                              onCommitWithLatin={(ta, en) =>
+                                handleSingleAutoFieldCommit('occupation', ta, en, 'secondParent')
+                              }
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Dual Unified Name Inputs — Tamil Primary First */}
+                    <div className="bilingual-pair-box">
+                      <div className="section-header-row">
+                        <span className="section-label">{t.unifiedNameLabel}</span>
+                        <div className="editor-header-actions">
+                          <span className="tamil-primary-pill">{t.tamilPrimaryBadge} · {t.spacebarCommitHint}</span>
+                        </div>
+                      </div>
+                      <div className="field-row field-row--2">
+                        <label className="field">
+                          <span>{t.nameTamilLabel}</span>
+                          <TransliteratedInput
+                            dataTestId="input-name-ta"
+                            translitMode="inline-replace"
+                            fieldContext="name"
+                            value={getDualValue(draft, 'name', 'ta')}
+                            placeholder={t.nameTamilPlaceholder}
+                            invalid={Boolean(linguisticErrors.name)}
+                            onChange={(val, meta) => handleManualTamilUpdate('name', val, meta)}
+                            onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('name', buf, prev)}
+                            onCommitWithLatin={(ta, en) => handleTamilCommit('name', ta, en)}
+                            autoFocus
+                          />
+                        </label>
+                        <label className="field">
+                          <span>{t.nameEnglishLabel}</span>
+                          <TransliteratedInput
+                            dataTestId="input-name-en"
+                            translitMode="companion-suggest"
+                            fieldContext="name"
+                            value={getDualValue(draft, 'name', 'en')}
+                            placeholder={t.nameEnglishPlaceholder}
+                            invalid={Boolean(linguisticErrors.name)}
+                            companionLocked={manualTamilFields.has('name')}
+                            onAcceptCompanion={(taText) =>
+                              handleAcceptCompanionField('name', taText)
+                            }
+                            onChange={(val) => handleEnglishUpdate('name', val)}
+                          />
+                        </label>
+                      </div>
+                      {renderLinguisticError('name', 'name', (s) =>
+                        handleAcceptCompanionField('name', s),
+                      )}
+                    </div>
+
+                    {/* Gender + Dates */}
+                    <div className="field-row field-row--3">
+                      <div className="field">
+                        <span>{t.genderLabel}</span>
+                        <GenderTickBox
+                          lang={lang}
+                          value={draft.gender}
+                          compact
+                          testIdPrefix="person-gender"
+                          onChange={(nextGender) => setDraft({ ...draft, gender: nextGender })}
+                        />
+                      </div>
+                      <label className="field">
+                        <span>{t.birthYearLabel}</span>
+                        <input
+                          type="number"
+                          min={1000}
+                          max={2100}
+                          data-testid="input-birth-year"
+                          className={showDateChronologyError ? 'input--invalid' : undefined}
+                          value={draft.birthYear ?? ''}
+                          placeholder="1949"
+                          onBlur={() => setDateTouched(true)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Tab') setDateTouched(true);
+                          }}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              birthYear: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>{t.birthDateLabel}</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={10}
+                          data-testid="input-birth-date"
+                          className={showDateChronologyError ? 'input--invalid' : undefined}
+                          value={draft.birthDate ?? ''}
+                          placeholder="DD-MM-YYYY"
+                          onBlur={() => setDateTouched(true)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Tab') setDateTouched(true);
+                          }}
+                          onChange={(e) => {
+                            const masked = formatDateMaskInput(e.target.value);
+                            const yearMatch = masked.match(/^\d{2}-\d{2}-(\d{4})$/);
+                            setDraft({
+                              ...draft,
+                              birthDate: masked,
+                              birthYear:
+                                draft.birthYear ?? (yearMatch ? Number(yearMatch[1]) : undefined),
                             });
                           }}
-                        >
-                          {lang === 'ta' ? '↓ இரண்டாம் பெற்றோர் பெயர்' : '↓ Fill Second Parent'}
-                        </button>
-                      )}
-                      <span className="tamil-primary-pill">{t.tamilPrimaryBadge} · {t.spacebarCommitHint}</span>
-                    </div>
-                  </div>
-                  <div className="field-row field-row--2">
-                    <label className="field">
-                      <span>{t.nameTamilLabel}</span>
-                      <TransliteratedInput
-                        dataTestId="input-name-ta"
-                        translitMode="inline-replace"
-                        fieldContext="name"
-                        value={getDualValue(draft, 'name', 'ta')}
-                        placeholder={t.nameTamilPlaceholder}
-                        invalid={Boolean(linguisticErrors.name)}
-                        onChange={(val, meta) => handleManualTamilUpdate('name', val, meta)}
-                        onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('name', buf, prev)}
-                        onCommitWithLatin={(ta, en) => handleTamilCommit('name', ta, en)}
-                        autoFocus
-                      />
-                    </label>
-                    <label className="field">
-                      <span>{t.nameEnglishLabel}</span>
-                      <TransliteratedInput
-                        dataTestId="input-name-en"
-                        translitMode="companion-suggest"
-                        fieldContext="name"
-                        value={getDualValue(draft, 'name', 'en')}
-                        placeholder={t.nameEnglishPlaceholder}
-                        invalid={Boolean(linguisticErrors.name)}
-                        companionLocked={manualTamilFields.has('name')}
-                        onAcceptCompanion={(taText) =>
-                          handleAcceptCompanionField('name', taText)
-                        }
-                        onChange={(val) => handleEnglishUpdate('name', val)}
-                      />
-                    </label>
-                  </div>
-                  {renderLinguisticError('name', 'name', (s) =>
-                    handleAcceptCompanionField('name', s),
-                  )}
-                </div>
-
-                {/* Elevated Second Parent Quick-Pair (immediately after First Parent Name when adding parents) */}
-                {mode.kind === 'add-parents' && !alreadyHasOneParent && (
-                  <div className="subpanel-box">
-                    <div className="section-header-row">
-                      <span className="section-label">{t.secondParentNameLabel}</span>
-                      <label className="checkbox-label">
-                        <input
-                          type="checkbox"
-                          tabIndex={-1}
-                          checked={includeSecondParent}
-                          onChange={(e) => setIncludeSecondParent(e.target.checked)}
                         />
-                        <span>{t.includeSecondParent}</span>
                       </label>
                     </div>
 
-                    {includeSecondParent && (
-                      <div className="subpanel-fields">
-                        <div className="field-row field-row--2">
-                          <label className="field">
-                            <span>{t.nameTamilLabel}</span>
-                            <TransliteratedInput
-                              dataTestId="input-parent2-name-ta"
-                              translitMode="inline-replace"
-                              fieldContext="name"
-                              inputElRef={secondParentNameInputRef}
-                              value={getDualValue(secondParentDraft, 'name', 'ta')}
-                              placeholder={t.nameTamilPlaceholder}
-                              invalid={Boolean(linguisticErrors.secondParentName)}
-                              onChange={handleSecondParentTamilUpdate}
-                              onLatinBufferChange={handleSecondParentTamilBufferTyping}
-                              onCommitWithLatin={handleSecondParentTamilCommit}
-                            />
-                          </label>
-                          <label className="field">
-                            <span>{t.nameEnglishLabel}</span>
-                            <TransliteratedInput
-                              dataTestId="input-parent2-name-en"
-                              translitMode="companion-suggest"
-                              fieldContext="name"
-                              value={getDualValue(secondParentDraft, 'name', 'en')}
-                              placeholder={t.nameEnglishPlaceholder}
-                              invalid={Boolean(linguisticErrors.secondParentName)}
-                              companionLocked={manualSecondParentTa}
-                              onAcceptCompanion={(taText) => {
-                                setManualSecondParentTa(false);
-                                setSecondParentDraft((prev) =>
-                                  withDualFieldUpdate(prev, 'name', 'ta', taText),
-                                );
-                              }}
-                              onChange={handleSecondParentEnglishUpdate}
-                            />
-                          </label>
-                        </div>
-                        {renderLinguisticError('secondParentName', 'parent2-name', (s) => {
-                          setManualSecondParentTa(false);
-                          setSecondParentDraft((prev) =>
-                            withDualFieldUpdate(prev, 'name', 'ta', s),
-                          );
-                        })}
-                        <div className="field-row field-row--2">
-                          <label className="field">
-                            <span>{t.genderLabel}</span>
-                            <select
-                              value={secondParentDraft.gender}
-                              onChange={(e) =>
-                                setSecondParentDraft({
-                                  ...secondParentDraft,
-                                  gender: e.target.value as GenderCode,
-                                })
-                              }
-                            >
-                              <option value="unspecified">{t.genderUnspecified}</option>
-                              <option value="female">{t.genderFemale}</option>
-                              <option value="male">{t.genderMale}</option>
-                              <option value="nonbinary">{t.genderNonbinary}</option>
-                            </select>
-                          </label>
-                          <label className="field">
-                            <span>{t.birthYearLabel}</span>
-                            <input
-                              type="number"
-                              value={secondParentDraft.birthYear ?? ''}
-                              onChange={(e) =>
-                                setSecondParentDraft({
-                                  ...secondParentDraft,
-                                  birthYear: e.target.value
-                                    ? Number(e.target.value)
-                                    : undefined,
-                                })
-                              }
-                            />
-                          </label>
-                        </div>
+                    {/* Dual Locations (Birthplace Tamil First) */}
+                    <div className="bilingual-pair-box">
+                      <span className="section-label">{t.birthPlaceLabel}</span>
+                      <div className="field-row field-row--2">
+                        <label className="field">
+                          <span>{t.birthPlaceTamilLabel}</span>
+                          <TransliteratedInput
+                            dataTestId="input-location-ta"
+                            translitMode="inline-replace"
+                            fieldContext="birthPlace"
+                            value={getDualValue(draft, 'birthPlace', 'ta')}
+                            placeholder="மதுரை, தமிழ்நாடு"
+                            invalid={Boolean(linguisticErrors.birthPlace)}
+                            onChange={(val, meta) => handleManualTamilUpdate('birthPlace', val, meta)}
+                            onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('birthPlace', buf, prev)}
+                            onCommitWithLatin={(ta, en) => handleTamilCommit('birthPlace', ta, en)}
+                          />
+                        </label>
+                        <label className="field">
+                          <span>{t.birthPlaceEnglishLabel}</span>
+                          <TransliteratedInput
+                            dataTestId="input-location-en"
+                            translitMode="companion-suggest"
+                            fieldContext="birthPlace"
+                            value={getDualValue(draft, 'birthPlace', 'en')}
+                            placeholder="Madurai, Tamil Nadu / Boston"
+                            invalid={Boolean(linguisticErrors.birthPlace)}
+                            companionLocked={manualTamilFields.has('birthPlace')}
+                            onAcceptCompanion={(taText) =>
+                              handleAcceptCompanionField('birthPlace', taText)
+                            }
+                            onChange={(val) => handleEnglishUpdate('birthPlace', val)}
+                          />
+                        </label>
                       </div>
-                    )}
-                  </div>
+                      {renderLinguisticError('birthPlace', 'birthplace', (s) =>
+                        handleAcceptCompanionField('birthPlace', s),
+                      )}
+                    </div>
+
+                    {/* Dual Occupation / Calling (Modal Only — Tamil First) */}
+                    <div className="bilingual-pair-box">
+                      <span className="section-label">{t.occupationFieldLabel}</span>
+                      <div className="field-row field-row--2">
+                        <label className="field">
+                          <span>{t.occupationTamilLabel}</span>
+                          <TransliteratedInput
+                            dataTestId="input-occupation-ta"
+                            translitMode="inline-replace"
+                            fieldContext="occupation"
+                            value={getDualValue(draft, 'occupation', 'ta')}
+                            placeholder={t.occupationTamilPlaceholder}
+                            invalid={Boolean(linguisticErrors.occupation)}
+                            onChange={(val, meta) => handleManualTamilUpdate('occupation', val, meta)}
+                            onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('occupation', buf, prev)}
+                            onCommitWithLatin={(ta, en) => handleTamilCommit('occupation', ta, en)}
+                          />
+                        </label>
+                        <label className="field">
+                          <span>{t.occupationEnglishLabel}</span>
+                          <TransliteratedInput
+                            dataTestId="input-occupation-en"
+                            translitMode="companion-suggest"
+                            fieldContext="occupation"
+                            value={getDualValue(draft, 'occupation', 'en')}
+                            placeholder={t.occupationPlaceholder}
+                            invalid={Boolean(linguisticErrors.occupation)}
+                            companionLocked={manualTamilFields.has('occupation')}
+                            onAcceptCompanion={(taText) =>
+                              handleAcceptCompanionField('occupation', taText)
+                            }
+                            onChange={(val) => handleEnglishUpdate('occupation', val)}
+                          />
+                        </label>
+                      </div>
+                      {renderLinguisticError('occupation', 'occupation', (s) =>
+                        handleAcceptCompanionField('occupation', s),
+                      )}
+                    </div>
+                  </>
                 )}
-
-                {/* Gender + Dates */}
-                <div className="field-row field-row--3">
-                  <label className="field">
-                    <span>{t.genderLabel}</span>
-                    <select
-                      value={draft.gender}
-                      onChange={(e) =>
-                        setDraft({ ...draft, gender: e.target.value as GenderCode })
-                      }
-                    >
-                      <option value="unspecified">{t.genderUnspecified}</option>
-                      <option value="female">{t.genderFemale}</option>
-                      <option value="male">{t.genderMale}</option>
-                      <option value="nonbinary">{t.genderNonbinary}</option>
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>{t.birthYearLabel}</span>
-                    <input
-                      type="number"
-                      min={1000}
-                      max={2100}
-                      data-testid="input-birth-year"
-                      className={showDateChronologyError ? 'input--invalid' : undefined}
-                      value={draft.birthYear ?? ''}
-                      placeholder="1949"
-                      onBlur={() => setDateTouched(true)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Tab') setDateTouched(true);
-                      }}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          birthYear: e.target.value ? Number(e.target.value) : undefined,
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{t.birthDateLabel}</span>
-                    <input
-                      type="text"
-                      data-testid="input-birth-date"
-                      className={showDateChronologyError ? 'input--invalid' : undefined}
-                      value={draft.birthDate ?? ''}
-                      placeholder="19 September 1949"
-                      onBlur={() => setDateTouched(true)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Tab') setDateTouched(true);
-                      }}
-                      onChange={(e) => setDraft({ ...draft, birthDate: e.target.value })}
-                    />
-                  </label>
-                </div>
-
-                {/* Dual Locations (Birthplace Tamil First) */}
-                <div className="bilingual-pair-box">
-                  <span className="section-label">{t.birthPlaceLabel}</span>
-                  <div className="field-row field-row--2">
-                    <label className="field">
-                      <span>{t.birthPlaceTamilLabel}</span>
-                      <TransliteratedInput
-                        dataTestId="input-location-ta"
-                        translitMode="inline-replace"
-                        fieldContext="birthPlace"
-                        value={getDualValue(draft, 'birthPlace', 'ta')}
-                        placeholder="மதுரை, தமிழ்நாடு"
-                        invalid={Boolean(linguisticErrors.birthPlace)}
-                        onChange={(val, meta) => handleManualTamilUpdate('birthPlace', val, meta)}
-                        onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('birthPlace', buf, prev)}
-                        onCommitWithLatin={(ta, en) => handleTamilCommit('birthPlace', ta, en)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span>{t.birthPlaceEnglishLabel}</span>
-                      <TransliteratedInput
-                        dataTestId="input-location-en"
-                        translitMode="companion-suggest"
-                        fieldContext="birthPlace"
-                        value={getDualValue(draft, 'birthPlace', 'en')}
-                        placeholder="Madurai, Tamil Nadu / Boston"
-                        invalid={Boolean(linguisticErrors.birthPlace)}
-                        companionLocked={manualTamilFields.has('birthPlace')}
-                        onAcceptCompanion={(taText) =>
-                          handleAcceptCompanionField('birthPlace', taText)
-                        }
-                        onChange={(val) => handleEnglishUpdate('birthPlace', val)}
-                      />
-                    </label>
-                  </div>
-                  {renderLinguisticError('birthPlace', 'birthplace', (s) =>
-                    handleAcceptCompanionField('birthPlace', s),
-                  )}
-                </div>
-
-                {/* Dual Occupation / Calling (Modal Only — Tamil First) */}
-                <div className="bilingual-pair-box">
-                  <span className="section-label">{t.occupationFieldLabel}</span>
-                  <div className="field-row field-row--2">
-                    <label className="field">
-                      <span>{t.occupationTamilLabel}</span>
-                      <TransliteratedInput
-                        dataTestId="input-occupation-ta"
-                        translitMode="inline-replace"
-                        fieldContext="occupation"
-                        value={getDualValue(draft, 'occupation', 'ta')}
-                        placeholder={t.occupationTamilPlaceholder}
-                        invalid={Boolean(linguisticErrors.occupation)}
-                        onChange={(val, meta) => handleManualTamilUpdate('occupation', val, meta)}
-                        onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('occupation', buf, prev)}
-                        onCommitWithLatin={(ta, en) => handleTamilCommit('occupation', ta, en)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span>{t.occupationEnglishLabel}</span>
-                      <TransliteratedInput
-                        dataTestId="input-occupation-en"
-                        translitMode="companion-suggest"
-                        fieldContext="occupation"
-                        value={getDualValue(draft, 'occupation', 'en')}
-                        placeholder={t.occupationPlaceholder}
-                        invalid={Boolean(linguisticErrors.occupation)}
-                        companionLocked={manualTamilFields.has('occupation')}
-                        onAcceptCompanion={(taText) =>
-                          handleAcceptCompanionField('occupation', taText)
-                        }
-                        onChange={(val) => handleEnglishUpdate('occupation', val)}
-                      />
-                    </label>
-                  </div>
-                  {renderLinguisticError('occupation', 'occupation', (s) =>
-                    handleAcceptCompanionField('occupation', s),
-                  )}
-                </div>
 
                 {/* Private Phone Number Field — strictly hidden from public tree view */}
                 {canSeePrivatePhoneField && (
@@ -1304,15 +1538,26 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                         <span>{t.passingDateLabel}</span>
                         <input
                           type="text"
+                          inputMode="numeric"
+                          maxLength={10}
                           data-testid="input-death-date"
                           className={showDateChronologyError ? 'input--invalid' : undefined}
                           value={draft.deathDate ?? ''}
-                          placeholder="17 July 2009"
+                          placeholder="DD-MM-YYYY"
                           onBlur={() => setDateTouched(true)}
                           onKeyDown={(e) => {
                             if (e.key === 'Tab') setDateTouched(true);
                           }}
-                          onChange={(e) => setDraft({ ...draft, deathDate: e.target.value })}
+                          onChange={(e) => {
+                            const masked = formatDateMaskInput(e.target.value);
+                            const yearMatch = masked.match(/^\d{2}-\d{2}-(\d{4})$/);
+                            setDraft({
+                              ...draft,
+                              deathDate: masked,
+                              deathYear:
+                                draft.deathYear ?? (yearMatch ? Number(yearMatch[1]) : undefined),
+                            });
+                          }}
                         />
                       </label>
                     </div>
@@ -1358,49 +1603,6 @@ export const PersonEditorModal: React.FC<PersonEditorModalProps> = ({
                     )}
                   </div>
                 )}
-
-                <div className="bilingual-pair-box">
-                  <span className="section-label">{t.biographyLabel}</span>
-                  <div className="field-row field-row--2">
-                    <label className="field">
-                      <span>{t.biographyTamilLabel}</span>
-                      <TransliteratedInput
-                        multiline
-                        rows={3}
-                        dataTestId="input-bio-ta"
-                        translitMode="inline-replace"
-                        fieldContext="biography"
-                        value={getDualValue(draft, 'biography', 'ta')}
-                        placeholder={t.biographyTamilPlaceholder}
-                        invalid={Boolean(linguisticErrors.biography)}
-                        onChange={(val, meta) => handleManualTamilUpdate('biography', val, meta)}
-                        onLatinBufferChange={(buf, prev) => handleTamilBufferTyping('biography', buf, prev)}
-                        onCommitWithLatin={(ta, en) => handleTamilCommit('biography', ta, en)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span>{t.biographyEnglishLabel}</span>
-                      <TransliteratedInput
-                        multiline
-                        rows={3}
-                        dataTestId="input-bio-en"
-                        translitMode="companion-suggest"
-                        fieldContext="biography"
-                        value={getDualValue(draft, 'biography', 'en')}
-                        placeholder={t.biographyPlaceholder}
-                        invalid={Boolean(linguisticErrors.biography)}
-                        companionLocked={manualTamilFields.has('biography')}
-                        onAcceptCompanion={(taText) =>
-                          handleAcceptCompanionField('biography', taText)
-                        }
-                        onChange={(val) => handleEnglishUpdate('biography', val)}
-                      />
-                    </label>
-                  </div>
-                  {renderLinguisticError('biography', 'biography', (s) =>
-                    handleAcceptCompanionField('biography', s),
-                  )}
-                </div>
 
                 {/* Admin-Only External Family Representative Designation */}
                 {canAssignRep && (

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Briefcase, Edit3, Heart, Lock, Maximize2, Plus, Users, X } from 'lucide-react';
+import { formatLocalizedFullDate } from '../engine/dateValidation';
 import {
   formatFullName,
   formatLifespan,
@@ -17,6 +18,7 @@ import { resolvePersonLocalizedField } from '../services/translationService';
 import { getMediaObjectUrl, getPrivatePhone } from '../storage/archiveDb';
 import type {
   FamilyArchive,
+  GenderCode,
   LanguageCode,
   Person,
   PrivatePhoneRecord,
@@ -24,6 +26,7 @@ import type {
   UserSession,
 } from '../types/lineage';
 import type { RelativeActionMode } from './DossierDrawer';
+import { GenderTickBox } from './GenderTickBox';
 import { PortraitThumb } from './PortraitThumb';
 import { ProtectedPortraitCanvas } from './ProtectedPortraitCanvas';
 
@@ -34,6 +37,7 @@ interface ProfileModalProps {
   session: UserSession | null;
   onNavigatePerson: (personId: string) => void;
   onOpenEditor: (mode: RelativeActionMode) => void;
+  onQuickUpdateGender: (personId: string, gender: GenderCode) => void;
   onRequireAuth: () => void;
   onClose: () => void;
 }
@@ -45,6 +49,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   session,
   onNavigatePerson,
   onOpenEditor,
+  onQuickUpdateGender,
   onRequireAuth,
   onClose,
 }) => {
@@ -175,6 +180,23 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </div>
 
               <div className="profile-overview-details">
+                <div className="subpanel-box">
+                  <span className="section-label">{t.genderLabel}</span>
+                  <GenderTickBox
+                    lang={lang}
+                    value={person.gender}
+                    compact
+                    testIdPrefix="profile-gender"
+                    onChange={(nextGender) => {
+                      if (!session) {
+                        onRequireAuth();
+                        return;
+                      }
+                      onQuickUpdateGender(person.id, nextGender);
+                    }}
+                  />
+                </div>
+
                 {localizedOccupation && (
                   <div className="subpanel-box calling-highlight-box">
                     <span className="section-label">{t.occupationLabel}</span>
@@ -186,7 +208,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   {(person.birthDate || person.birthYear) && (
                     <div>
                       <dt>{t.bornLabel}</dt>
-                      <dd>{person.birthDate || person.birthYear}</dd>
+                      <dd>{formatLocalizedFullDate(person.birthDate, lang) || person.birthYear}</dd>
                     </div>
                   )}
                   {localizedBirthPlace && (
@@ -198,7 +220,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   {!person.isLiving && (person.deathDate || person.deathYear) && (
                     <div>
                       <dt>{t.passedLabel}</dt>
-                      <dd>{person.deathDate || person.deathYear}</dd>
+                      <dd>{formatLocalizedFullDate(person.deathDate, lang) || person.deathYear}</dd>
                     </div>
                   )}
                   {!person.isLiving && localizedRestingPlace && (

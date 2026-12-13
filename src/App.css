@@ -1248,6 +1248,76 @@
   accent-color: var(--brass);
 }
 
+.gender-tick-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.gender-tick-group--compact {
+  gap: 6px;
+}
+
+.gender-tick-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--brass-hairline);
+  background: rgba(15, 13, 11, 0.55);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.gender-tick-group--compact .gender-tick-item {
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.gender-tick-item:hover:not(:disabled) {
+  border-color: var(--brass-dim);
+  color: var(--ink-primary);
+}
+
+.gender-tick-item.is-checked {
+  border-color: var(--brass);
+  background: rgba(212, 175, 106, 0.14);
+  color: var(--ink-primary);
+}
+
+.gender-tick-item:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.gender-tick-box {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--brass-dim);
+  background: rgba(10, 9, 8, 0.7);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #161310;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.gender-tick-item.is-checked .gender-tick-box {
+  background: var(--brass);
+  border-color: var(--brass);
+}
+
+.gender-tick-label {
+  line-height: 1.1;
+}
+
 .subpanel-box {
   padding: 12px;
   background: rgba(15, 13, 11, 0.55);

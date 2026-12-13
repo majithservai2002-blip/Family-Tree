@@ -57,6 +57,7 @@ import {
   addRootPerson,
   addSibling,
   addSpouse,
+  computeFocusedChainIds,
   computeLineageSets,
   computeVisibleSubgraph,
   createEmptyArchive,
@@ -74,6 +75,7 @@ import {
   linkExistingSibling,
   linkExistingSpouse,
   seedInitialRevealedIds,
+  syncSpousesGender,
   updatePersonProfile,
   updateUnionDetails,
 } from './engine/lineageGraph';
@@ -92,6 +94,7 @@ import {
 import { getTranslations } from './i18n/translations';
 import {
   HeirloomScene,
+  resolveSpacebarAction,
   TIER1_FOCUS_ZOOM_NORMALIZED,
   TIER2_PORTRAIT_ZOOM_NORMALIZED,
   type CameraHudState,
@@ -137,6 +140,7 @@ import {
 } from './services/soundService';
 import type {
   FamilyArchive,
+  GenderCode,
   LanguageCode,
   PendingSubmission,
   PhotoReference,
@@ -145,6 +149,34 @@ import type {
   ViewMode,
 } from './types/lineage';
 import './App.css';
+
+const INITIAL_CAMERA_STATE: CameraHudState = {
+  distance: 20,
+  minDistance: 4.2,
+  maxDistance: 72,
+  zoomNormalized: 0.45,
+  mode: 'overview',
+  tiltDegrees: 0,
+  azimuthDegrees: 0,
+};
+
+interface CameraHudBridgeProps extends Omit<React.ComponentProps<typeof CameraNavigator>, 'cameraState'> {
+  cameraStateRef: React.MutableRefObject<CameraHudState>;
+  subscribeCameraState: (listener: (state: CameraHudState) => void) => () => void;
+}
+
+const CameraHudBridge: React.FC<CameraHudBridgeProps> = ({
+  cameraStateRef,
+  subscribeCameraState,
+  ...rest
+}) => {
+  const [cameraState, setCameraState] = useState<CameraHudState>(INITIAL_CAMERA_STATE);
+  useEffect(() => {
+    setCameraState(cameraStateRef.current);
+    return subscribeCameraState(setCameraState);
+  }, [cameraStateRef, subscribeCameraState]);
+  return <CameraNavigator cameraState={cameraState} {...rest} />;
+};
 
 const LANG_STORAGE_KEY = 'atelier_lineage_lang_v2';
 
@@ -165,7 +197,7 @@ export function App() {
   const [session, setSession] = useState<UserSession | null>(() => loadActiveSession());
   const [submissions, setSubmissions] = useState<PendingSubmission[]>([]);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('complete');
+  const [viewMode, setViewMode] = useState<ViewMode>('progressive');
   const [focusedPersonId, setFocusedPersonId] = useState<string | undefined>(undefined);
   const [previousFocusId, setPreviousFocusId] = useState<string | undefined>(undefined);
   const [revealedIds, setRevealedIds] = useState<Set<string>>(() => new Set());
@@ -184,15 +216,14 @@ export function App() {
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [soundState, setSoundState] = useState(() => getEntrySoundState());
-  const [cameraState, setCameraState] = useState<CameraHudState>({
-    distance: 20,
-    minDistance: 4.2,
-    maxDistance: 72,
-    zoomNormalized: 0.45,
-    mode: 'overview',
-    tiltDegrees: 12,
-    azimuthDegrees: 0,
-  });
+  const cameraStateRef = useRef<CameraHudState>(INITIAL_CAMERA_STATE);
+  const cameraListenersRef = useRef<Set<(state: CameraHudState) => void>>(new Set());
+  const subscribeCameraState = useCallback((listener: (state: CameraHudState) => void) => {
+    cameraListenersRef.current.add(listener);
+    return () => {
+      cameraListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const [toast, setToast] = useState<{ text: string; tone: 'error' | 'info' } | null>(null);
 
@@ -229,6 +260,8 @@ export function App() {
   const sceneRef = useRef<HeirloomScene | null>(null);
   const initialFramedRef = useRef(false);
   const pendingFitAllRef = useRef(false);
+  const lastSpacePressMsRef = useRef<number>(0);
+  const spacebarFocusedPersonRef = useRef<string | null>(null);
 
   useEffect(() => {
     sceneRef.current?.setPrivacyRedacted(screenProtection.redacted);
@@ -473,8 +506,9 @@ export function App() {
         const cleaned = prev.filter((id) => Boolean(archive.people[id]));
         return [...cleaned, personId].slice(-6);
       });
+      spacebarFocusedPersonRef.current = null;
       if (viewMode === 'progressive') {
-        setRevealedIds((prev) => expandNodeContext(archive, prev, personId));
+        setRevealedIds(computeFocusedChainIds(archive, personId));
       }
       if (focusCamera) {
         requestAnimationFrame(() => {
@@ -556,7 +590,11 @@ export function App() {
         setEditingUnionId(unionId);
       },
       onClearFocus: () => {
+        spacebarFocusedPersonRef.current = null;
         setFocusedPersonId(undefined);
+        if (archive && viewMode === 'progressive') {
+          setRevealedIds(new Set(Object.keys(archive.people)));
+        }
       },
     };
   }, [
@@ -566,6 +604,7 @@ export function App() {
     session,
     promptAuth,
     t.adminOnlyDeleteHint,
+    viewMode,
   ]);
 
   useEffect(() => {
@@ -575,7 +614,12 @@ export function App() {
       onDoubleClickPerson: (id) => sceneCallbacksRef.current.onDoubleClickPerson(id),
       onSelectUnion: (id) => sceneCallbacksRef.current.onSelectUnion(id),
       onClearFocus: () => sceneCallbacksRef.current.onClearFocus(),
-      onCameraStateChange: (state) => setCameraState(state),
+      onCameraStateChange: (state) => {
+        cameraStateRef.current = state;
+        for (const listener of cameraListenersRef.current) {
+          listener(state);
+        }
+      },
     });
     sceneRef.current = scene;
     return () => {
@@ -616,7 +660,13 @@ export function App() {
         else if (archiveMenuOpen) setArchiveMenuOpen(false);
         else if (authModalOpen) setAuthModalOpen(false);
         else if (reviewQueueOpen) setReviewQueueOpen(false);
-        else setFocusedPersonId(undefined);
+        else {
+          spacebarFocusedPersonRef.current = null;
+          setFocusedPersonId(undefined);
+          if (archive && viewMode === 'progressive') {
+            setRevealedIds(new Set(Object.keys(archive.people)));
+          }
+        }
         return;
       }
 
@@ -634,9 +684,36 @@ export function App() {
         return;
       }
 
-      if (e.key === 'r' || e.key === 'R' || e.key === ' ') {
+      if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
+        lastSpacePressMsRef.current = 0;
+        spacebarFocusedPersonRef.current = null;
         sceneRef.current?.fitAll();
+        return;
+      }
+
+      if (e.key === ' ' || e.code === 'Space') {
+        e.preventDefault();
+        if (e.repeat) return;
+        const result = resolveSpacebarAction({
+          hasFocusedPerson: Boolean(focusedPersonId),
+          nowMs: performance.now(),
+          lastSpacePressMs: lastSpacePressMsRef.current,
+          isAlreadyFocusedBySpacebar: Boolean(
+            focusedPersonId && spacebarFocusedPersonRef.current === focusedPersonId,
+          ),
+        });
+        lastSpacePressMsRef.current = result.nextLastSpacePressMs;
+        if (result.action === 'focus-node' && focusedPersonId) {
+          spacebarFocusedPersonRef.current = focusedPersonId;
+          sceneRef.current?.focusOnPerson(focusedPersonId, 0, {
+            eyeLevel: true,
+            centerDirectly: true,
+          });
+        } else {
+          spacebarFocusedPersonRef.current = null;
+          sceneRef.current?.fitAll();
+        }
         return;
       }
 
@@ -677,6 +754,7 @@ export function App() {
     navigateToPerson,
     profileModalPersonId,
     reviewQueueOpen,
+    viewMode,
   ]);
 
   const handleEditorSubmit = async (submission: PersonEditorSubmission) => {
@@ -803,7 +881,8 @@ export function App() {
           primaryDraft.privatePhone,
           archive.people[mode.personId]?.createdByMobile ?? actor,
         );
-        const next = updatePersonProfile(archive, mode.personId, primaryDraft, actor);
+        let next = updatePersonProfile(archive, mode.personId, primaryDraft, actor);
+        next = syncSpousesGender(next, mode.personId, primaryDraft.gender, actor);
         commitArchive(next);
         setEditorMode(null);
         return;
@@ -831,8 +910,14 @@ export function App() {
             mode.attachToUnionId,
             actor,
           );
+          const syncedArchive = syncSpousesGender(
+            res.archive,
+            res.personId,
+            primaryDraft.gender,
+            actor,
+          );
           await persistPrivatePhoneIfProvided(res.personId, primaryDraft.privatePhone, actor);
-          commitArchive(res.archive);
+          commitArchive(syncedArchive);
           setRevealedIds((prev) => new Set(prev).add(res.personId).add(mode.personId));
           setFocusedPersonId(res.personId);
           requestAnimationFrame(() => sceneRef.current?.focusOnPerson(res.personId));
@@ -849,8 +934,14 @@ export function App() {
           setFocusedPersonId(existingPersonId);
         } else if (primaryDraft) {
           const res = addChild(archive, mode.parentId, primaryDraft, mode.unionId, actor);
+          const syncedArchive = syncSpousesGender(
+            res.archive,
+            res.personId,
+            primaryDraft.gender,
+            actor,
+          );
           await persistPrivatePhoneIfProvided(res.personId, primaryDraft.privatePhone, actor);
-          commitArchive(res.archive);
+          commitArchive(syncedArchive);
           setRevealedIds((prev) => new Set(prev).add(res.personId).add(mode.parentId));
           setFocusedPersonId(res.personId);
           requestAnimationFrame(() => sceneRef.current?.focusOnPerson(res.personId));
@@ -901,8 +992,14 @@ export function App() {
           setFocusedPersonId(existingPersonId);
         } else if (primaryDraft) {
           const res = addSibling(archive, mode.personId, primaryDraft, actor);
+          const syncedArchive = syncSpousesGender(
+            res.archive,
+            res.personId,
+            primaryDraft.gender,
+            actor,
+          );
           await persistPrivatePhoneIfProvided(res.personId, primaryDraft.privatePhone, actor);
-          commitArchive(res.archive);
+          commitArchive(syncedArchive);
           setRevealedIds((prev) => new Set(prev).add(res.personId).add(mode.personId));
           setFocusedPersonId(res.personId);
           requestAnimationFrame(() => sceneRef.current?.focusOnPerson(res.personId));
@@ -962,6 +1059,55 @@ export function App() {
       },
       session.mobileE164,
     );
+    commitArchive(next);
+  };
+
+  const handleQuickUpdateGender = async (personId: string, gender: GenderCode) => {
+    if (!archive || !archive.people[personId]) return;
+    if (!session) {
+      promptAuth();
+      return;
+    }
+    const p = archive.people[personId];
+    if (!canEditPerson(session, p)) {
+      showToast(t.adminOnlyDeleteHint, 'error');
+      return;
+    }
+    if (p.gender === gender) return;
+
+    const updatedDraft = {
+      name: p.name,
+      gender,
+      birthYear: p.birthYear,
+      birthDate: p.birthDate,
+      birthPlace: p.birthPlace,
+      isLiving: p.isLiving,
+      deathYear: p.deathYear,
+      deathDate: p.deathDate,
+      restingPlace: p.restingPlace,
+      occupation: p.occupation,
+      epitaph: p.epitaph,
+      biography: p.biography,
+      translations: p.translations,
+      photo: p.photo,
+    };
+
+    if (!isAdminSession(effectiveSession)) {
+      const pending = createPendingSubmission({
+        archive,
+        session,
+        action: 'update-person',
+        summary: `Update gender for ${formatFullName(p)}`,
+        payload: { targetPersonId: personId, primaryDraft: updatedDraft },
+      });
+      const saved = await enqueuePendingSubmissionHybrid(pending);
+      setSubmissions((prev) => [saved, ...prev]);
+      showToast(t.submittedForApprovalToast, 'info');
+      return;
+    }
+
+    let next = updatePersonProfile(archive, personId, updatedDraft, session.mobileE164);
+    next = syncSpousesGender(next, personId, gender, session.mobileE164);
     commitArchive(next);
   };
 
@@ -1222,6 +1368,9 @@ export function App() {
               className={`mode-switcher__tab ${viewMode === modeKey ? 'is-active' : ''}`}
               onClick={() => {
                 pendingFitAllRef.current = true;
+                if (modeKey === 'progressive' && archive && focusedPersonId) {
+                  setRevealedIds(computeFocusedChainIds(archive, focusedPersonId));
+                }
                 if (viewMode === modeKey) {
                   requestAnimationFrame(() => sceneRef.current?.fitAll());
                 } else {
@@ -1391,16 +1540,23 @@ export function App() {
 
       {/* Bottom-Left Archival Camera Navigator (Joystick, Zoom Wheel, Reset & Center) */}
       {totalPeople > 0 && (
-        <CameraNavigator
+        <CameraHudBridge
           lang={lang}
-          cameraState={cameraState}
+          cameraStateRef={cameraStateRef}
+          subscribeCameraState={subscribeCameraState}
           hasFocus={Boolean(focusedPersonId)}
           viewMode={viewMode}
           onZoomBy={(factor) => sceneRef.current?.zoomBy(factor)}
           onZoomNormalized={(norm) => sceneRef.current?.setZoomNormalized(norm)}
           onJoystickChange={(nx, ny) => sceneRef.current?.setJoystickInput(nx, ny)}
           onResetAndCenter={() => sceneRef.current?.resetAndCenter()}
-          onClearFocus={() => setFocusedPersonId(undefined)}
+          onClearFocus={() => {
+            spacebarFocusedPersonRef.current = null;
+            setFocusedPersonId(undefined);
+            if (archive && viewMode === 'progressive') {
+              setRevealedIds(new Set(Object.keys(archive.people)));
+            }
+          }}
           onUnfurlAll={() => {
             if (!archive) return;
             pendingFitAllRef.current = true;
@@ -1474,6 +1630,7 @@ export function App() {
           onOpenEditor={(mode) => setEditorMode(mode)}
           onOpenUnionEditor={(unionId) => setEditingUnionId(unionId)}
           onQuickUploadPhoto={(id, photo) => void handleQuickUploadPhoto(id, photo)}
+          onQuickUpdateGender={(id, gender) => void handleQuickUpdateGender(id, gender)}
           onRequireAuth={() => promptAuth()}
         />
       )}
@@ -1489,6 +1646,7 @@ export function App() {
             session={effectiveSession}
             onNavigatePerson={(id) => navigateToPerson(id, true)}
             onOpenEditor={(mode) => setEditorMode(mode)}
+            onQuickUpdateGender={(id, gender) => void handleQuickUpdateGender(id, gender)}
             onRequireAuth={() => promptAuth()}
             onClose={() => setProfileModalPersonId(null)}
           />

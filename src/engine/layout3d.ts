@@ -508,25 +508,12 @@ export function computeLineageLayout(
     xPositions.set(id, (xPositions.get(id) ?? 0) - globalCenterX);
   }
 
-  const maxAbsX = Math.max(
-    Math.abs(globalMinX - globalCenterX),
-    Math.abs(globalMaxX - globalCenterX),
-    1,
-  );
   const midGen = (minGen + maxGen) / 2;
-  const arcRadius = Math.max(
-    LAYOUT_CONSTANTS.MIN_ARC_RADIUS,
-    maxAbsX / LAYOUT_CONSTANTS.MAX_HALF_ANGLE,
-  );
 
   const mapTo3D = (flatX: number, gen: number): { position: Vec3; rotationY: number } => {
-    const theta = flatX / arcRadius;
-    const x = arcRadius * Math.sin(theta);
-    const arcZ = arcRadius * (1 - Math.cos(theta));
-    const stepZ = (gen - midGen) * LAYOUT_CONSTANTS.TIER_STEP_Z;
     const y = (midGen - gen) * LAYOUT_CONSTANTS.TIER_HEIGHT;
     return {
-      position: { x, y, z: arcZ + stepZ },
+      position: { x: flatX, y, z: 0 },
       rotationY: 0,
     };
   };

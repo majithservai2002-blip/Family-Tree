@@ -1,5 +1,6 @@
 import type {
   FamilyArchive,
+  GenderCode,
   LanguageCode,
   LineageSets,
   Person,
@@ -1211,6 +1212,80 @@ export function computeActiveBranchSets(
   return { activePersonIds, activeUnionIds };
 }
 
+/**
+ * Computes the compact, directly related chain for a focused person:
+ * - The focused person
+ * - All direct ancestors (parents, grandparents, etc.)
+ * - Immediate siblings (without expanding siblings' descendants)
+ * - Direct spouses and all direct descendants (children, grandchildren, and their spouses)
+ *
+ * Used for intelligent collapse so unrelated side branches do not bloat horizontal width.
+ */
+export function computeFocusedChainIds(
+  archive: FamilyArchive,
+  focusId?: string,
+): Set<string> {
+  const chainIds = new Set<string>();
+  if (!focusId || !archive.people[focusId]) return chainIds;
+
+  chainIds.add(focusId);
+
+  // 1. Direct ancestors upward
+  const upQueue: string[] = [focusId];
+  const upVisited = new Set<string>([focusId]);
+  while (upQueue.length > 0) {
+    const curId = upQueue.shift()!;
+    const person = archive.people[curId];
+    if (!person?.parentUnionId) continue;
+    const pUnion = archive.unions[person.parentUnionId];
+    if (!pUnion) continue;
+    for (const parentId of pUnion.partnerIds) {
+      if (archive.people[parentId]) {
+        chainIds.add(parentId);
+        if (!upVisited.has(parentId)) {
+          upVisited.add(parentId);
+          upQueue.push(parentId);
+        }
+      }
+    }
+  }
+
+  // 2. Immediate siblings only (no sibling descendants)
+  for (const sib of getSiblingsOf(archive, focusId)) {
+    chainIds.add(sib.id);
+  }
+
+  // 3. Spouses and direct descendants downward
+  const downQueue: string[] = [focusId];
+  const downVisited = new Set<string>([focusId]);
+  while (downQueue.length > 0) {
+    const curId = downQueue.shift()!;
+    const person = archive.people[curId];
+    if (!person) continue;
+
+    for (const unionId of person.unionIds) {
+      const union = archive.unions[unionId];
+      if (!union) continue;
+      for (const partnerId of union.partnerIds) {
+        if (archive.people[partnerId]) {
+          chainIds.add(partnerId);
+        }
+      }
+      for (const childId of union.childIds) {
+        if (archive.people[childId]) {
+          chainIds.add(childId);
+          if (!downVisited.has(childId)) {
+            downVisited.add(childId);
+            downQueue.push(childId);
+          }
+        }
+      }
+    }
+  }
+
+  return chainIds;
+}
+
 export function seedInitialRevealedIds(
   archive: FamilyArchive,
   focusId?: string,
@@ -1373,8 +1448,8 @@ export function computeVisibleSubgraph(
   } else if (viewMode === 'lineage') {
     const activeId =
       focusId && archive.people[focusId] ? focusId : archive.rootPersonId ?? allPeopleIds[0];
-    const branch = computeActiveBranchSets(archive, activeId);
-    for (const id of branch.activePersonIds) visiblePersonIds.add(id);
+    const chainIds = computeFocusedChainIds(archive, activeId);
+    for (const id of chainIds) visiblePersonIds.add(id);
   } else {
     for (const id of revealedIds) {
       if (archive.people[id]) visiblePersonIds.add(id);
@@ -1884,4 +1959,53 @@ export function computeRepresentativeBranchScope(
   }
 
   return scope;
+}
+
+export function getOppositeBinaryGender(gender: GenderCode): GenderCode | null {
+  if (gender === 'male') return 'female';
+  if (gender === 'female') return 'male';
+  return null;
+}
+
+/**
+ * Enforces complementary husband/wife binary gender pairing:
+ * when a person's gender is set to 'male' or 'female', all linked spouses
+ * are automatically updated to the opposite gender ('female' or 'male').
+ */
+export function syncSpousesGender(
+  archive: FamilyArchive,
+  personId: string,
+  gender: GenderCode,
+  actorMobile = 'system',
+): FamilyArchive {
+  const opposite = getOppositeBinaryGender(gender);
+  if (!opposite || !archive.people[personId]) return archive;
+
+  let next = archive;
+  for (const spouse of getSpousesOf(archive, personId)) {
+    if (spouse.gender !== opposite) {
+      next = updatePersonProfile(
+        next,
+        spouse.id,
+        {
+          name: spouse.name,
+          gender: opposite,
+          birthYear: spouse.birthYear,
+          birthDate: spouse.birthDate,
+          birthPlace: spouse.birthPlace,
+          isLiving: spouse.isLiving,
+          deathYear: spouse.deathYear,
+          deathDate: spouse.deathDate,
+          restingPlace: spouse.restingPlace,
+          occupation: spouse.occupation,
+          epitaph: spouse.epitaph,
+          biography: spouse.biography,
+          translations: spouse.translations,
+          photo: spouse.photo,
+        },
+        actorMobile,
+      );
+    }
+  }
+  return next;
 }

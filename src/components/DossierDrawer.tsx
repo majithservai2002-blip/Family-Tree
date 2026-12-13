@@ -11,6 +11,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { formatLocalizedFullDate } from '../engine/dateValidation';
 import {
   computeKinshipLabel,
   formatFullName,
@@ -32,6 +33,7 @@ import {
 import { getMediaObjectUrl, getPrivatePhone, processAndStorePortrait } from '../storage/archiveDb';
 import type {
   FamilyArchive,
+  GenderCode,
   LanguageCode,
   Person,
   PhotoReference,
@@ -39,6 +41,7 @@ import type {
   Union,
   UserSession,
 } from '../types/lineage';
+import { GenderTickBox } from './GenderTickBox';
 import { PortraitThumb } from './PortraitThumb';
 import { ProtectedPortraitCanvas } from './ProtectedPortraitCanvas';
 
@@ -62,6 +65,7 @@ interface DossierDrawerProps {
   onOpenEditor: (mode: RelativeActionMode) => void;
   onOpenUnionEditor: (unionId: string) => void;
   onQuickUploadPhoto: (personId: string, photo: PhotoReference) => void;
+  onQuickUpdateGender: (personId: string, gender: GenderCode) => void;
   onRequireAuth: () => void;
 }
 
@@ -78,6 +82,7 @@ export const DossierDrawer: React.FC<DossierDrawerProps> = ({
   onOpenEditor,
   onOpenUnionEditor,
   onQuickUploadPhoto,
+  onQuickUpdateGender,
   onRequireAuth,
 }) => {
   const t = getTranslations(lang);
@@ -266,6 +271,17 @@ export const DossierDrawer: React.FC<DossierDrawerProps> = ({
               )}
               <h2 className="dossier-name">{formatFullName(person, lang)}</h2>
               <p className="dossier-dates mono-num">{formatLifespan(person, lang)}</p>
+              <div className="dossier-quick-gender">
+                <GenderTickBox
+                  lang={lang}
+                  value={person.gender}
+                  compact
+                  testIdPrefix="dossier-gender"
+                  onChange={(nextGender) =>
+                    guardAction(() => onQuickUpdateGender(person.id, nextGender))
+                  }
+                />
+              </div>
               <button
                 type="button"
                 className="text-action-btn dossier-calling-link"
@@ -289,7 +305,7 @@ export const DossierDrawer: React.FC<DossierDrawerProps> = ({
                 {(person.birthDate || person.birthYear) && (
                   <div>
                     <dt>{t.bornLabel}</dt>
-                    <dd>{person.birthDate || person.birthYear}</dd>
+                    <dd>{formatLocalizedFullDate(person.birthDate, lang) || person.birthYear}</dd>
                   </div>
                 )}
                 {localizedBirthPlace && (
@@ -301,7 +317,7 @@ export const DossierDrawer: React.FC<DossierDrawerProps> = ({
                 {!person.isLiving && (person.deathDate || person.deathYear) && (
                   <div>
                     <dt>{t.passedLabel}</dt>
-                    <dd>{person.deathDate || person.deathYear}</dd>
+                    <dd>{formatLocalizedFullDate(person.deathDate, lang) || person.deathYear}</dd>
                   </div>
                 )}
                 {!person.isLiving && localizedRestingPlace && (
